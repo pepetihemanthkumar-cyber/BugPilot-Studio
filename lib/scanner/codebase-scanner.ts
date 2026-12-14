@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import type { IssueSeverity } from "@prisma/client";
 
@@ -25,11 +26,19 @@ export interface GitScanContext {
   diffFindingsCount: number;
 }
 
+export interface ScanSummary {
+  totalCandidateFiles: number;
+  languages: Record<string, number>;
+  severityCounts: Record<IssueSeverity, number>;
+  assessment: string;
+}
+
 export interface CodebaseScanResult {
   source: string;
   scannedFiles: number;
   findings: ScanFinding[];
   gitContext: GitScanContext;
+  summary: ScanSummary;
 }
 
 const IGNORED_DIRS = new Set([
@@ -50,7 +59,85 @@ const SCANNABLE_EXTENSIONS = new Set([
   ".jsx",
   ".mjs",
   ".cjs",
+  ".py",
+  ".go",
+  ".java",
+  ".php",
+  ".rb",
+  ".rs",
+  ".cs",
+  ".sql",
+  ".yml",
+  ".yaml",
 ]);
+
+const EXTENSION_LANGUAGE_MAP: Record<string, string> = {
+  ".ts": "TypeScript",
+  ".tsx": "TypeScript (React)",
+  ".js": "JavaScript",
+  ".jsx": "JavaScript (React)",
+  ".mjs": "JavaScript",
+  ".cjs": "JavaScript",
+  ".py": "Python",
+  ".go": "Go",
+  ".java": "Java",
+  ".php": "PHP",
+  ".rb": "Ruby",
+  ".rs": "Rust",
+  ".cs": "C#",
+  ".sql": "SQL",
+  ".yml": "YAML",
+  ".yaml": "YAML",
+};
+
+function prioritizePaths(paths: string[]): string[] {
+  const score = (p: string): number => {
+    const lower = p.toLowerCase();
+    if (/(?:^|\/)(?:api|routes|controllers|services|auth|backend|server)\//.test(lower)) {
+      return 0;
+    }
+    if (/(?:^|\/)(?:src|app|lib|pages)\//.test(lower)) {
+      return 1;
+    }
+    return 2;
+  };
+  return [...paths].sort((a, b) => score(a) - score(b));
+}
+
+function buildScanSummary(
+  scannedFilePaths: string[],
+  totalCandidateFiles: number,
+  findings: ScanFinding[],
+): ScanSummary {
+  const languages: Record<string, number> = {};
+  for (const fp of scannedFilePaths) {
+    const ext = path.extname(fp).toLowerCase();
+    const lang = EXTENSION_LANGUAGE_MAP[ext] ?? ext;
+    languages[lang] = (languages[lang] ?? 0) + 1;
+  }
+
+  const severityCounts: Record<IssueSeverity, number> = {
+    CRITICAL: 0,
+    HIGH: 0,
+    MEDIUM: 0,
+    LOW: 0,
+  };
+  for (const f of findings) {
+    severityCounts[f.severity] += 1;
+  }
+
+  const assessment =
+    findings.length === 0
+      ? `Clean scan across ${scannedFilePaths.length} file(s): no hardcoded secrets, unsafe dynamic execution, or unguarded error-handling patterns were detected.`
+      : `Detected ${findings.length} issue(s) across ${scannedFilePaths.length} file(s) (${severityCounts.CRITICAL} critical, ${severityCounts.HIGH} high, ${severityCounts.MEDIUM} medium, ${severityCounts.LOW} low). Review critical/high findings first.`;
+
+  return {
+    totalCandidateFiles,
+    languages,
+    severityCounts,
+    assessment,
+  };
+}
 
 const MAX_FILE_BYTES = 256 * 1024;
 
@@ -97,6 +184,7 @@ export function scanSourceText(
 
     if (
       trimmed.startsWith("//") ||
+      trimmed.startsWith("#") ||
       trimmed.startsWith("*") ||
       trimmed.startsWith("/*")
     ) {
@@ -127,9 +215,9 @@ export function scanSourceText(
       });
     }
 
-    // 2. Suspicious hardcoded secrets / API keys
+    // 2. Suspicious hardcoded secrets / API keys / DB URIs
     if (
-      /(?:bp_live_[a-f0-9]{12,}|ghp_[A-Za-z0-9]{16,}|sk-[A-Za-z0-9]{16,}|AIza[0-9A-Za-z_-]{20,})/.test(
+      /(?:bp_live_[a-f0-9]{12,}|ghp_[A-Za-z0-9]{16,}|sk-[A-Za-z0-9]{16,}|AIza[0-9A-Za-z_-]{20,}|mongodb(?:\+srv)?:\/\/[^/\s"']+:[^@\s"']+@)/i.test(
         line,
       )
     ) {
@@ -146,13 +234,19 @@ export function scanSourceText(
       });
     }
 
-    // 3. Dangerous eval / new Function / $queryRawUnsafe
-    if (/\b(?:eval|new\s+Function|\$queryRawUnsafe)\s*\(/.test(line)) {
+    // 3. Dangerous eval / new Function / $queryRawUnsafe / shell=True / pickle.loads
+    if (
+      /\b(?:eval|new\s+Function|\$queryRawUnsafe|os\.system|pickle\.loads)\s*\(/.test(
+        line,
+      ) ||
+      (/\bsubprocess\.(?:run|Popen|call)\s*\(/.test(line) &&
+        /shell\s*=\s*True/.test(line))
+    ) {
       pushFinding({
         ruleId: "DANGEROUS_EXECUTION",
         title: `Unsafe dynamic execution in ${relativePath}:${lineNumber}`,
         errorType: "SecurityInjectionRisk",
-        message: `Potentially unsafe dynamic execution or raw SQL call at ${relativePath}:${lineNumber}.`,
+        message: `Potentially unsafe dynamic execution, shell command, or raw SQL call at ${relativePath}:${lineNumber}.`,
         filePath: relativePath,
         lineNumber,
         severity: "CRITICAL",
@@ -381,9 +475,11 @@ export function scanLocalRepository(
   collectFiles(resolved, resolved, maxFiles, files);
 
   const findings: ScanFinding[] = [];
+  const scannedRelPaths: string[] = [];
   for (const filePath of files) {
     const relativePath = path.relative(resolved, filePath) || path.basename(filePath);
     const normalizedRel = relativePath.split(path.sep).join("/");
+    scannedRelPaths.push(normalizedRel);
     const content = readFileSync(filePath, "utf8");
     const addedLines = diffAddedByFile.get(normalizedRel);
     findings.push(...scanSourceText(normalizedRel, content, addedLines));
@@ -395,12 +491,13 @@ export function scanLocalRepository(
 
   return {
     source: resolved,
-    scannedFiles: files.length,
+    scannedFiles: scannedRelPaths.length,
     findings: cappedFindings,
     gitContext: {
       ...gitContext,
       diffFindingsCount,
     },
+    summary: buildScanSummary(scannedRelPaths, files.length, cappedFindings),
   };
 }
 
@@ -462,20 +559,147 @@ export function scanCodeSnippet(params: {
       modifiedFiles: [],
       diffFindingsCount: 0,
     },
+    summary: buildScanSummary([fileName], 1, findings),
   };
 }
 
 function buildGitHubHeaders(token?: string): Record<string, string> {
   return {
     Accept: "application/vnd.github+json",
+    "User-Agent": "BugPilot-Scanner/1.0",
     "X-GitHub-Api-Version": "2022-11-28",
     ...(token ? { Authorization: `Bearer ${token}` } : {}),
   };
 }
 
+async function scanPublicGitHubViaClone(params: {
+  owner: string;
+  repo: string;
+  branch?: string;
+  maxFiles?: number;
+}): Promise<CodebaseScanResult> {
+  const tmpDir = mkdtempSync(path.join(os.tmpdir(), "bugpilot-scan-"));
+  const repoUrl = `https://github.com/${params.owner}/${params.repo}.git`;
+  const maxFiles = params.maxFiles ?? 40;
+  try {
+    const cloneArgs = [
+      "clone",
+      "--depth",
+      "1",
+      "--single-branch",
+      "--filter=blob:none",
+      "--no-checkout",
+      ...(params.branch ? ["--branch", params.branch] : []),
+      repoUrl,
+      tmpDir,
+    ];
+    execFileSync("git", cloneArgs, {
+      encoding: "utf8",
+      timeout: 15000,
+      env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+
+    const branch =
+      runGitCommand(tmpDir, ["rev-parse", "--abbrev-ref", "HEAD"]) ||
+      params.branch ||
+      "main";
+    const logOutput = runGitCommand(tmpDir, ["log", "-n", "5", "--oneline"]);
+    const recentCommits = logOutput
+      ? logOutput
+          .split("\n")
+          .map((line) => line.trim())
+          .filter(Boolean)
+      : [];
+
+    const treeList = execFileSync(
+      "git",
+      ["ls-tree", "-r", "--name-only", "HEAD"],
+      {
+        cwd: tmpDir,
+        encoding: "utf8",
+        timeout: 10000,
+      },
+    );
+
+    const allCandidateFiles = treeList
+      .split("\n")
+      .map((line) => line.trim())
+      .filter((relPath) => {
+        if (!relPath) return false;
+        const segments = relPath.split("/");
+        if (segments.some((seg) => IGNORED_DIRS.has(seg))) return false;
+        return SCANNABLE_EXTENSIONS.has(path.extname(relPath).toLowerCase());
+      });
+
+    const candidateFiles = prioritizePaths(allCandidateFiles).slice(0, maxFiles);
+
+    const findings: ScanFinding[] = [];
+    const scannedRelPaths: string[] = [];
+
+    const batchSize = 20;
+    for (let i = 0; i < candidateFiles.length && findings.length < 40; i += batchSize) {
+      const batch = candidateFiles.slice(i, i + batchSize);
+      const contents = await Promise.all(
+        batch.map(async (relPath) => {
+          const encodedPath = relPath
+            .split("/")
+            .map((seg) => encodeURIComponent(seg))
+            .join("/");
+          try {
+            const resp = await fetch(
+              `https://raw.githubusercontent.com/${encodeURIComponent(params.owner)}/${encodeURIComponent(params.repo)}/${encodeURIComponent(branch)}/${encodedPath}`,
+              { signal: AbortSignal.timeout(8000) },
+            );
+            if (!resp.ok) return null;
+            const text = await resp.text();
+            if (Buffer.byteLength(text, "utf8") > MAX_FILE_BYTES) return null;
+            return { relPath, text };
+          } catch {
+            return null;
+          }
+        }),
+      );
+
+      for (const item of contents) {
+        if (!item) continue;
+        scannedRelPaths.push(item.relPath);
+        findings.push(...scanSourceText(item.relPath, item.text));
+        if (findings.length >= 40) break;
+      }
+    }
+
+    const cappedFindings = findings.slice(0, 40);
+    return {
+      source: `github:${params.owner}/${params.repo}@${branch}`,
+      scannedFiles: scannedRelPaths.length,
+      findings: cappedFindings,
+      gitContext: {
+        isGitRepo: true,
+        branch,
+        recentCommits,
+        modifiedFiles: [],
+        diffFindingsCount: 0,
+      },
+      summary: buildScanSummary(
+        scannedRelPaths,
+        allCandidateFiles.length,
+        cappedFindings,
+      ),
+    };
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : "git clone failed";
+    throw new Error(
+      `Unable to access GitHub repository ${params.owner}/${params.repo} (API rate-limited and git clone failed: ${msg.slice(0, 140)}).`,
+    );
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+}
+
 /**
- * Scans a GitHub repository's default branch tree via GitHub REST API.
- * Works with an access token (private/connected repos) or without one (public repos).
+ * Scans a GitHub repository's default branch tree via GitHub REST API,
+ * falling back to shallow `git clone` for public repos if the API is rate-limited (HTTP 403/429).
  */
 export async function scanGitHubRepository(params: {
   token?: string;
@@ -496,6 +720,9 @@ export async function scanGitHubRepository(params: {
       `${baseUrl}/repos/${encodeURIComponent(params.owner)}/${encodeURIComponent(params.repo)}`,
       { headers, signal: AbortSignal.timeout(8000) },
     );
+    if (repoResp.status === 403 || repoResp.status === 429) {
+      return scanPublicGitHubViaClone(params);
+    }
     if (!repoResp.ok) {
       throw new Error(
         `Unable to access GitHub repository ${params.owner}/${params.repo} (HTTP ${repoResp.status}).`,
@@ -513,12 +740,16 @@ export async function scanGitHubRepository(params: {
     },
   );
 
+  if (treeResp.status === 403 || treeResp.status === 429) {
+    return scanPublicGitHubViaClone({ ...params, branch });
+  }
+
   if (!treeResp.ok) {
     throw new Error(`GitHub tree API returned HTTP ${treeResp.status}.`);
   }
 
   const treeJson = (await treeResp.json()) as GitTreeResponse;
-  const candidateFiles = (treeJson.tree ?? [])
+  const allCandidatePaths = (treeJson.tree ?? [])
     .filter((entry) => {
       if (entry.type !== "blob" || !entry.path) return false;
       if ((entry.size ?? 0) > MAX_FILE_BYTES) return false;
@@ -526,14 +757,16 @@ export async function scanGitHubRepository(params: {
       if (segments.some((seg) => IGNORED_DIRS.has(seg))) return false;
       return SCANNABLE_EXTENSIONS.has(path.extname(entry.path).toLowerCase());
     })
-    .slice(0, maxFiles);
+    .map((entry) => entry.path as string);
+
+  const candidatePaths = prioritizePaths(allCandidatePaths).slice(0, maxFiles);
 
   const findings: ScanFinding[] = [];
-  let scannedFiles = 0;
+  const scannedRelPaths: string[] = [];
 
-  for (const item of candidateFiles) {
-    if (!item.path || findings.length >= 40) break;
-    const encodedPath = item.path
+  for (const itemPath of candidatePaths) {
+    if (findings.length >= 40) break;
+    const encodedPath = itemPath
       .split("/")
       .map((seg) => encodeURIComponent(seg))
       .join("/");
@@ -549,9 +782,9 @@ export async function scanGitHubRepository(params: {
     const fileJson = (await fileResp.json()) as GitBlobContentResponse;
     if (!fileJson.content || fileJson.encoding !== "base64") continue;
 
-    scannedFiles += 1;
+    scannedRelPaths.push(itemPath);
     const decoded = Buffer.from(fileJson.content, "base64").toString("utf8");
-    findings.push(...scanSourceText(item.path, decoded));
+    findings.push(...scanSourceText(itemPath, decoded));
   }
 
   const cappedFindings = findings.slice(0, 40);
@@ -583,7 +816,7 @@ export async function scanGitHubRepository(params: {
 
   return {
     source: `github:${params.owner}/${params.repo}@${branch}`,
-    scannedFiles,
+    scannedFiles: scannedRelPaths.length,
     findings: cappedFindings,
     gitContext: {
       isGitRepo: true,
@@ -592,5 +825,10 @@ export async function scanGitHubRepository(params: {
       modifiedFiles: [],
       diffFindingsCount: 0,
     },
+    summary: buildScanSummary(
+      scannedRelPaths,
+      allCandidatePaths.length,
+      cappedFindings,
+    ),
   };
 }

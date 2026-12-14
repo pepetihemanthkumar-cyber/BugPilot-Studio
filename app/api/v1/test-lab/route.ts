@@ -9,6 +9,7 @@ import {
 } from "@/lib/auth/project-access";
 import { computeFingerprint } from "@/lib/ingest/fingerprint";
 import { redactSensitiveData } from "@/lib/ingest/redact";
+import { decryptSecret } from "@/lib/security/crypto";
 import {
   parseGitHubTarget,
   scanCodeSnippet,
@@ -42,7 +43,7 @@ const repoScanSchema = z.object({
     .trim()
     .min(1, "Enter a GitHub repository URL (https://github.com/owner/repo) or local path.")
     .max(500),
-  maxFiles: z.coerce.number().int().min(1).max(150).default(40),
+  maxFiles: z.coerce.number().int().min(1).max(200).default(100),
   projectId: z.string().uuid().optional(),
   saveFindings: z.boolean().default(false),
 });
@@ -368,12 +369,20 @@ export async function POST(request: Request): Promise<NextResponse> {
     let scanResult: CodebaseScanResult;
     if (data.mode === "repo") {
       const ghTarget = parseGitHubTarget(data.target);
+      const ghConn =
+        ghTarget && authorizedProjectId
+          ? await prisma.gitHubConnection.findUnique({
+              where: { projectId: authorizedProjectId },
+              select: { encryptedToken: true },
+            })
+          : null;
       try {
         scanResult = ghTarget
           ? await scanGitHubRepository({
+              token: ghConn ? decryptSecret(ghConn.encryptedToken) : undefined,
               owner: ghTarget.owner,
               repo: ghTarget.repo,
-              maxFiles: Math.min(40, data.maxFiles),
+              maxFiles: Math.min(100, data.maxFiles),
             })
           : scanLocalRepository(data.target, data.maxFiles);
       } catch (err: unknown) {
@@ -406,6 +415,7 @@ export async function POST(request: Request): Promise<NextResponse> {
         scannedFiles: scanResult.scannedFiles,
         findingsCount: findings.length,
         gitContext: scanResult.gitContext,
+        summary: scanResult.summary,
         findings,
       },
       { status: 200 },

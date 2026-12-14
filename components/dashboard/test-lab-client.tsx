@@ -59,6 +59,12 @@ interface ScanOutputResult {
     modifiedFiles: string[];
     diffFindingsCount: number;
   };
+  summary?: {
+    totalCandidateFiles: number;
+    languages: Record<string, number>;
+    severityCounts: Record<"LOW" | "MEDIUM" | "HIGH" | "CRITICAL", number>;
+    assessment: string;
+  };
   findings: ScanFindingItem[];
 }
 
@@ -630,7 +636,11 @@ export function TestLabClient({
         <section className="frosted-glass space-y-4 p-6 sm:p-8">
           <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-xs text-[var(--text-silver)]">
             <span>
-              Scanned {activeScanResult.scannedFiles} file(s) ({activeScanResult.source}) ·{" "}
+              Scanned {activeScanResult.scannedFiles}
+              {activeScanResult.summary?.totalCandidateFiles
+                ? ` of ${activeScanResult.summary.totalCandidateFiles}`
+                : ""}{" "}
+              file(s) ({activeScanResult.source}) ·{" "}
               {activeScanResult.findingsCount} finding(s)
             </span>
             {activeScanResult.gitContext.isGitRepo ? (
@@ -640,6 +650,42 @@ export function TestLabClient({
               </span>
             ) : null}
           </div>
+
+          {activeScanResult.summary ? (
+            <div className="space-y-3 border border-[var(--border-subtle)] bg-white/[0.02] p-4 font-mono text-xs">
+              <p className="text-white">{activeScanResult.summary.assessment}</p>
+
+              {Object.keys(activeScanResult.summary.languages).length > 0 ? (
+                <div className="flex flex-wrap gap-2">
+                  {Object.entries(activeScanResult.summary.languages).map(
+                    ([lang, count]) => (
+                      <span
+                        key={lang}
+                        className="border border-[var(--border-subtle)] bg-black/40 px-2.5 py-1 text-[11px] text-[var(--text-silver)]"
+                      >
+                        {lang}: {count}
+                      </span>
+                    ),
+                  )}
+                </div>
+              ) : null}
+
+              {activeScanResult.gitContext.recentCommits.length > 0 ? (
+                <div className="space-y-1 border-t border-[var(--border-subtle)] pt-2 text-[11px] text-white/65">
+                  <p className="text-[10px] uppercase tracking-[0.2em] text-white/45">
+                    Recent Commits
+                  </p>
+                  {activeScanResult.gitContext.recentCommits
+                    .slice(0, 3)
+                    .map((commit) => (
+                      <p key={commit} className="truncate">
+                        {commit}
+                      </p>
+                    ))}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
 
           {activeScanResult.findings.length === 0 ? (
             <div className="border border-[var(--border-subtle)] bg-white/[0.02] p-4 font-mono text-xs text-white">

@@ -103,7 +103,7 @@ export async function POST(
             token: ghConn ? decryptSecret(ghConn.encryptedToken) : undefined,
             owner: ghTarget.owner,
             repo: ghTarget.repo,
-            maxFiles: Math.min(40, parsed.data.maxFiles),
+            maxFiles: Math.min(100, parsed.data.maxFiles),
           });
         } catch (scanErr: unknown) {
           return NextResponse.json(
@@ -261,6 +261,7 @@ export async function POST(
         findingsCount: scanResult.findings.length,
         issueIds: Array.from(new Set(createdIssueIds)),
         gitContext: scanResult.gitContext,
+        summary: scanResult.summary,
         findings: findingsWithIssues,
       },
       { status: 201 },
