@@ -615,46 +615,31 @@ export function PikachuAssistant() {
 
   async function handleTakeScreenshot() {
     setAttachMenuOpen(false);
-    if (
-      typeof navigator === "undefined" ||
-      !navigator.mediaDevices?.getDisplayMedia
-    ) {
-      setVoiceStatus("Screen capture not supported in this browser.");
-      return;
-    }
+    setVoiceStatus("Capturing current page...");
     try {
-      const stream = await navigator.mediaDevices.getDisplayMedia({
-        video: true,
+      const { domToJpeg } = await import("modern-screenshot");
+      const dataUrl = await domToJpeg(document.body, {
+        quality: 0.85,
+        scale: 1,
+        backgroundColor: "#080808",
+        width: window.innerWidth,
+        height: window.innerHeight,
+        filter: (node) =>
+          !(
+            node instanceof HTMLElement &&
+            node.dataset.pikachuOverlay === "true"
+          ),
       });
-      const video = document.createElement("video");
-      video.srcObject = stream;
-      video.muted = true;
-      await video.play();
-      await new Promise((r) => setTimeout(r, 150));
-
-      const maxDim = 1280;
-      const scale = Math.min(
-        1,
-        maxDim / Math.max(video.videoWidth || 1280, video.videoHeight || 720),
-      );
-      const width = Math.max(1, Math.round((video.videoWidth || 1280) * scale));
-      const height = Math.max(1, Math.round((video.videoHeight || 720) * scale));
-      const canvas = document.createElement("canvas");
-      canvas.width = width;
-      canvas.height = height;
-      const ctx = canvas.getContext("2d");
-      if (ctx) {
-        ctx.drawImage(video, 0, 0, width, height);
-        const dataUrl = canvas.toDataURL("image/jpeg", 0.85);
-        setPendingImage({ name: "screenshot.jpg", dataUrl });
-        setPikachuState("jumping");
-        setVoiceStatus(null);
-      }
-      for (const track of stream.getTracks()) {
-        track.stop();
-      }
+      const slug =
+        (pathname.split("/").filter(Boolean).pop() || "dashboard").replace(
+          /[^a-z0-9-_]/gi,
+          "-",
+        );
+      setPendingImage({ name: `${slug}-screenshot.jpg`, dataUrl });
+      setPikachuState("jumping");
+      setVoiceStatus(null);
     } catch {
-      setVoiceStatus("Screen capture cancelled or denied.");
+      setVoiceStatus("Could not capture current page.");
     }
   }
 
@@ -931,6 +916,7 @@ export function PikachuAssistant() {
       <AnimatePresence>
         {open ? (
           <motion.section
+            data-pikachu-overlay="true"
             initial={{ opacity: 0, y: 16, scale: 0.97 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 12, scale: 0.97 }}
@@ -1284,6 +1270,7 @@ export function PikachuAssistant() {
 
       <button
         ref={launcherRef}
+        data-pikachu-overlay="true"
         type="button"
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
