@@ -1,26 +1,66 @@
 @import "tailwindcss";
 
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --bg-obsidian: #080808;
+  --text-white: #ffffff;
+  --text-silver: #e2e8f0;
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --surface-glass: rgba(255, 255, 255, 0.02);
+  --gradient-silver: linear-gradient(135deg, #f8fafc 0%, #94a3b8 100%);
+  --ease-obsidian: cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --color-background: var(--bg-obsidian);
+  --color-foreground: var(--text-white);
+  --color-silver: var(--text-silver);
+  --font-serif: var(--font-serif);
+  --font-mono: var(--font-mono);
+  --font-sans: var(--font-sans);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
-}
-
+html,
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  background-color: var(--bg-obsidian);
+  color: var(--text-white);
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+.obsidian-noise {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  pointer-events: none;
+  opacity: 0.05;
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='obsidianNoise'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23obsidianNoise)'/%3E%3C/svg%3E");
+  background-repeat: repeat;
+}
+
+.frosted-glass {
+  background: var(--surface-glass);
+  backdrop-filter: blur(24px);
+  -webkit-backdrop-filter: blur(24px);
+  border: 1px solid var(--border-subtle);
+  box-shadow: none;
+}
+
+.silver-button {
+  background: var(--gradient-silver);
+  color: var(--bg-obsidian);
+  font-family: var(--font-mono), monospace;
+  text-transform: uppercase;
+  letter-spacing: 0.2em;
+  box-shadow: none;
+  transition: transform 180ms var(--ease-obsidian), opacity 180ms var(--ease-obsidian);
+}
+
+.silver-button:active {
+  transform: scale(0.98);
+}
+
+.editorial-headline {
+  font-family: var(--font-serif), serif;
+  font-style: italic;
+  letter-spacing: -0.025em;
 }

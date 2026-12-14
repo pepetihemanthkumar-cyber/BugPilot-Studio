@@ -1,0 +1,466 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum OrgRole {
+  OWNER
+  ADMIN
+  DEVELOPER
+  VIEWER
+}
+
+enum ProjectStatus {
+  ACTIVE
+  ARCHIVED
+}
+
+enum IssueStatus {
+  OPEN
+  RESOLVED
+  IGNORED
+}
+
+enum IssueSeverity {
+  LOW
+  MEDIUM
+  HIGH
+  CRITICAL
+}
+
+enum CodePatchStatus {
+  PENDING_REVIEW
+  APPROVED
+  REJECTED
+  PR_CREATED
+}
+
+enum NotificationChannelType {
+  WEBHOOK
+  SLACK
+  DISCORD
+}
+
+enum AlertTriggerType {
+  NEW_ISSUE
+  CRITICAL_ERROR
+  OCCURRENCE_THRESHOLD
+}
+
+enum LogLevel {
+  INFO
+  WARN
+  ERROR
+}
+
+enum RegressionTestStatus {
+  PENDING
+  PASSED
+  FAILED
+}
+
+model PlanConfig {
+  id                String         @id @default(uuid())
+  slug              String         @unique
+  name              String
+  maxProjects       Int
+  maxMonthlyEvents  Int
+  retentionDays     Int
+  aiAnalysisEnabled Boolean        @default(false)
+  priceMonthlyCents Int
+  isActive          Boolean        @default(true)
+  createdAt         DateTime       @default(now())
+  updatedAt         DateTime       @updatedAt
+  organizations     Organization[]
+}
+
+model User {
+  id              String               @id @default(uuid())
+  email           String               @unique
+  passwordHash    String
+  name            String
+  avatarUrl       String?
+  emailVerifiedAt DateTime?
+  createdAt       DateTime             @default(now())
+  updatedAt       DateTime             @updatedAt
+  sessions          Session[]
+  memberships       OrganizationMember[]
+  assignedIssues    Issue[]              @relation("IssueAssignee")
+  githubConnections GitHubConnection[]
+  reviewedPatches   CodePatch[]          @relation("CodePatchReviewer")
+  sentInvitations   OrganizationInvitation[] @relation("InvitationSender")
+  auditLogs         AuditLog[]
+}
+
+model Session {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash String   @unique
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId])
+}
+
+model Organization {
+  id        String               @id @default(uuid())
+  name      String
+  slug      String               @unique
+  planId    String
+  plan      PlanConfig           @relation(fields: [planId], references: [id], onDelete: Restrict)
+  createdAt DateTime             @default(now())
+  updatedAt DateTime             @updatedAt
+  members              OrganizationMember[]
+  projects             Project[]
+  notificationChannels NotificationChannel[]
+  invitations          OrganizationInvitation[]
+  auditLogs            AuditLog[]
+
+  @@index([planId])
+}
+
+model OrganizationMember {
+  id             String       @id @default(uuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  userId         String
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role           OrgRole      @default(DEVELOPER)
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  @@unique([organizationId, userId])
+  @@index([userId])
+}
+
+model Project {
+  id             String        @id @default(uuid())
+  organizationId String
+  organization   Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  name           String
+  slug           String
+  description    String?
+  framework      String?
+  language       String?
+  repositoryUrl  String?
+  status         ProjectStatus @default(ACTIVE)
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+  sdkKeys          SdkKey[]
+  issues           Issue[]
+  errorEvents      ErrorEvent[]
+  githubConnection GitHubConnection?
+  alertRules       AlertRule[]
+  applicationLogs  ApplicationLog[]
+  performanceSpans PerformanceSpan[]
+  apiMonitors      ApiEndpointMonitor[]
+  sessionReplays   SessionReplay[]
+  regressionTests  RegressionTest[]
+
+  @@unique([organizationId, slug])
+  @@index([organizationId, status])
+}
+
+model SdkKey {
+  id         String    @id @default(uuid())
+  projectId  String
+  project    Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  name       String
+  keyPrefix  String
+  keyHash    String    @unique
+  lastUsedAt DateTime?
+  revokedAt  DateTime?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  @@index([projectId])
+}
+
+model Issue {
+  id              String        @id @default(uuid())
+  projectId       String
+  project         Project       @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  environment     String
+  fingerprint     String
+  title           String
+  errorType       String
+  message         String
+  status          IssueStatus   @default(OPEN)
+  severity        IssueSeverity @default(MEDIUM)
+  occurrenceCount Int           @default(1)
+  firstSeenAt     DateTime      @default(now())
+  lastSeenAt      DateTime      @default(now())
+  assignedToId    String?
+  assignedTo      User?         @relation("IssueAssignee", fields: [assignedToId], references: [id], onDelete: SetNull)
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+  errorEvents     ErrorEvent[]
+  aiAnalyses      AiAnalysis[]
+  codePatches     CodePatch[]
+  alertEvents     AlertEvent[]
+  regressionTests RegressionTest[]
+
+  @@unique([projectId, environment, fingerprint])
+  @@index([projectId, status, lastSeenAt])
+  @@index([assignedToId])
+}
+
+model ErrorEvent {
+  id             String   @id @default(uuid())
+  issueId        String
+  issue          Issue    @relation(fields: [issueId], references: [id], onDelete: Cascade)
+  projectId      String
+  project        Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  environment    String
+  releaseVersion String?
+  route          String?
+  stackTrace     Json
+  metadata       Json
+  occurredAt     DateTime @default(now())
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@index([projectId, occurredAt])
+  @@index([issueId])
+}
+
+model AiAnalysis {
+  id           String   @id @default(uuid())
+  issueId      String
+  issue        Issue    @relation(fields: [issueId], references: [id], onDelete: Cascade)
+  summary      String
+  rootCause    String
+  confidence   Float
+  analysisData Json
+  modelUsed    String
+  createdAt    DateTime    @default(now())
+  updatedAt    DateTime    @updatedAt
+  codePatches  CodePatch[]
+
+  @@index([issueId])
+}
+
+model GitHubConnection {
+  id             String   @id @default(uuid())
+  projectId      String   @unique
+  project        Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  repoOwner      String
+  repoName       String
+  defaultBranch  String   @default("main")
+  encryptedToken String
+  connectedById  String
+  connectedBy    User     @relation(fields: [connectedById], references: [id], onDelete: Cascade)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+}
+
+model CodePatch {
+  id           String          @id @default(uuid())
+  issueId      String
+  issue        Issue           @relation(fields: [issueId], references: [id], onDelete: Cascade)
+  aiAnalysisId String?
+  aiAnalysis   AiAnalysis?     @relation(fields: [aiAnalysisId], references: [id], onDelete: SetNull)
+  filePath     String
+  explanation  String
+  beforeCode   String?
+  afterCode    String
+  status       CodePatchStatus @default(PENDING_REVIEW)
+  reviewedById String?
+  reviewedBy   User?           @relation("CodePatchReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+  reviewedAt   DateTime?
+  prUrl        String?
+  prNumber     Int?
+  branchName   String?
+  createdAt    DateTime        @default(now())
+  updatedAt    DateTime        @updatedAt
+  regressionTests RegressionTest[]
+
+  @@index([issueId])
+  @@index([status])
+}
+
+model NotificationChannel {
+  id             String                  @id @default(uuid())
+  organizationId String
+  organization   Organization            @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  name           String
+  type           NotificationChannelType
+  encryptedUrl   String
+  isActive       Boolean                 @default(true)
+  createdAt      DateTime                @default(now())
+  updatedAt      DateTime                @updatedAt
+  alertRules     AlertRule[]
+
+  @@index([organizationId])
+}
+
+model AlertRule {
+  id             String              @id @default(uuid())
+  projectId      String
+  project        Project             @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  channelId      String
+  channel        NotificationChannel @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  name           String
+  triggerType    AlertTriggerType
+  thresholdCount Int?
+  isActive       Boolean             @default(true)
+  createdAt      DateTime            @default(now())
+  updatedAt      DateTime            @updatedAt
+  alertEvents    AlertEvent[]
+
+  @@index([projectId, isActive])
+}
+
+model AlertEvent {
+  id           String    @id @default(uuid())
+  alertRuleId  String
+  alertRule    AlertRule @relation(fields: [alertRuleId], references: [id], onDelete: Cascade)
+  issueId      String
+  issue        Issue     @relation(fields: [issueId], references: [id], onDelete: Cascade)
+  status       String
+  errorMessage String?
+  sentAt       DateTime  @default(now())
+
+  @@index([alertRuleId, sentAt])
+  @@index([issueId])
+}
+
+model OrganizationInvitation {
+  id             String       @id @default(uuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  email          String
+  role           OrgRole      @default(DEVELOPER)
+  tokenHash      String       @unique
+  invitedById    String
+  invitedBy      User         @relation("InvitationSender", fields: [invitedById], references: [id], onDelete: Cascade)
+  expiresAt      DateTime
+  acceptedAt     DateTime?
+  createdAt      DateTime     @default(now())
+
+  @@index([organizationId])
+  @@index([email])
+}
+
+model AuditLog {
+  id             String       @id @default(uuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  actorId        String?
+  actor          User?        @relation(fields: [actorId], references: [id], onDelete: SetNull)
+  action         String
+  targetType     String
+  targetId       String?
+  metadata       Json
+  createdAt      DateTime     @default(now())
+
+  @@index([organizationId, createdAt])
+}
+
+model ApplicationLog {
+  id             String   @id @default(uuid())
+  projectId      String
+  project        Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  environment    String   @default("production")
+  level          LogLevel @default(INFO)
+  message        String
+  metadata       Json
+  route          String?
+  releaseVersion String?
+  timestamp      DateTime @default(now())
+  createdAt      DateTime @default(now())
+
+  @@index([projectId, timestamp])
+  @@index([projectId, level, timestamp])
+}
+
+model PerformanceSpan {
+  id             String   @id @default(uuid())
+  projectId      String
+  project        Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  environment    String   @default("production")
+  route          String
+  method         String   @default("GET")
+  durationMs     Float
+  statusCode     Int
+  releaseVersion String?
+  recordedAt     DateTime @default(now())
+  createdAt      DateTime @default(now())
+
+  @@index([projectId, recordedAt])
+  @@index([projectId, route, recordedAt])
+}
+
+model ApiEndpointMonitor {
+  id             String    @id @default(uuid())
+  projectId      String
+  project        Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  name           String
+  method         String    @default("GET")
+  url            String
+  expectedStatus Int       @default(200)
+  timeoutMs      Int       @default(5000)
+  lastStatusCode Int?
+  lastLatencyMs  Int?
+  isHealthy      Boolean?
+  lastCheckedAt  DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@index([projectId, createdAt])
+}
+
+model SessionReplay {
+  id             String   @id @default(uuid())
+  projectId      String
+  project        Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  sessionId      String
+  environment    String   @default("production")
+  releaseVersion String?
+  userIdentifier String?
+  durationMs     Int      @default(0)
+  eventCount     Int      @default(0)
+  hasError       Boolean  @default(false)
+  eventsJson     Json
+  startedAt      DateTime @default(now())
+  endedAt        DateTime @default(now())
+  createdAt      DateTime @default(now())
+
+  @@index([projectId, startedAt])
+  @@index([projectId, hasError, startedAt])
+}
+
+model RegressionTest {
+  id          String               @id @default(uuid())
+  projectId   String
+  project     Project              @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  issueId     String?
+  issue       Issue?               @relation(fields: [issueId], references: [id], onDelete: SetNull)
+  codePatchId String?
+  codePatch   CodePatch?           @relation(fields: [codePatchId], references: [id], onDelete: SetNull)
+  name        String
+  testCommand String
+  status      RegressionTestStatus @default(PENDING)
+  lastRunAt   DateTime?
+  durationMs  Int?
+  notes       String?
+  createdAt   DateTime             @default(now())
+  updatedAt   DateTime             @updatedAt
+
+  @@index([projectId, status])
+  @@index([issueId])
+}
+
+model WaitlistEntry {
+  id        String   @id @default(uuid())
+  email     String   @unique
+  source    String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
