@@ -26,6 +26,7 @@ interface HttpProbeResult {
   ok: boolean;
   status: number;
   statusText: string;
+  finalUrl?: string;
   latencyMs: number;
   contentType: string;
   sizeBytes: number;
@@ -524,6 +525,23 @@ export function TestLabClient({
                 <div className="border border-white/25 bg-black/60 p-4 font-mono text-xs text-white">
                   Error: {httpResult.probeError}
                 </div>
+              ) : null}
+
+              {httpResult.finalUrl && httpResult.finalUrl !== url ? (
+                <p className="font-mono text-[11px] text-[var(--text-silver)]">
+                  Redirected to: <span className="text-white">{httpResult.finalUrl}</span>
+                </p>
+              ) : null}
+
+              {Object.keys(httpResult.headers).length > 0 ? (
+                <details className="border border-[var(--border-subtle)] bg-black/50 p-3 font-mono text-[11px] text-[var(--text-silver)]">
+                  <summary className="cursor-pointer uppercase tracking-[0.2em] text-white/70 hover:text-white">
+                    Response Headers ({Object.keys(httpResult.headers).length})
+                  </summary>
+                  <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-words text-[11px] text-white/80">
+                    {JSON.stringify(httpResult.headers, null, 2)}
+                  </pre>
+                </details>
               ) : null}
 
               <div>

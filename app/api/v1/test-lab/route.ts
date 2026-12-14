@@ -273,6 +273,7 @@ export async function POST(request: Request): Promise<NextResponse> {
       let status = 0;
       let statusText = "";
       let ok = false;
+      let finalUrl = data.url;
       let contentType = "";
       let bodyPreview = "";
       let sizeBytes = 0;
@@ -299,6 +300,7 @@ export async function POST(request: Request): Promise<NextResponse> {
         status = response.status;
         statusText = response.statusText;
         ok = response.ok;
+        finalUrl = response.url || data.url;
         contentType = response.headers.get("content-type") ?? "";
 
         const headerRecord: Record<string, string> = {};
@@ -410,6 +412,7 @@ export async function POST(request: Request): Promise<NextResponse> {
           ok,
           status,
           statusText,
+          finalUrl,
           latencyMs,
           contentType,
           sizeBytes,

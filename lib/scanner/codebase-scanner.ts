@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { gunzipSync } from "node:zlib";
 import type { IssueSeverity } from "@prisma/client";
 
 export interface ScanFinding {
@@ -572,12 +573,110 @@ function buildGitHubHeaders(token?: string): Record<string, string> {
   };
 }
 
+function extractTarTextFiles(
+  tarBuffer: Buffer,
+  maxFiles: number,
+): { allCandidateCount: number; files: Array<{ relPath: string; text: string }> } {
+  const candidates: Array<{ relPath: string; text: string }> = [];
+  let allCandidateCount = 0;
+  let offset = 0;
+
+  while (offset + 512 <= tarBuffer.length) {
+    const header = tarBuffer.subarray(offset, offset + 512);
+    if (header.every((b) => b === 0)) break;
+
+    const rawName = header.subarray(0, 100).toString("utf8").replace(/\0.*$/, "");
+    const rawPrefix = header.subarray(345, 500).toString("utf8").replace(/\0.*$/, "");
+    const fullName = rawPrefix ? `${rawPrefix}/${rawName}` : rawName;
+    const sizeOctal = header.subarray(124, 136).toString("utf8").replace(/\0.*$/, "").trim();
+    const size = Number.parseInt(sizeOctal || "0", 8) || 0;
+    const typeFlag = header.subarray(156, 157).toString("utf8");
+
+    const dataStart = offset + 512;
+    const dataEnd = dataStart + size;
+    offset = dataStart + Math.ceil(size / 512) * 512;
+
+    if ((typeFlag === "0" || typeFlag === "\0" || typeFlag === "") && size > 0 && size <= MAX_FILE_BYTES) {
+      // Strip top-level archive folder (e.g. "repo-main/src/app.ts" -> "src/app.ts")
+      const slashIdx = fullName.indexOf("/");
+      const relPath = slashIdx >= 0 ? fullName.slice(slashIdx + 1) : fullName;
+      if (!relPath) continue;
+      const segments = relPath.split("/");
+      if (segments.some((seg) => IGNORED_DIRS.has(seg))) continue;
+      if (!SCANNABLE_EXTENSIONS.has(path.extname(relPath).toLowerCase())) continue;
+
+      allCandidateCount += 1;
+      const text = tarBuffer.subarray(dataStart, Math.min(dataEnd, tarBuffer.length)).toString("utf8");
+      candidates.push({ relPath, text });
+    }
+  }
+
+  const prioritized = prioritizePaths(candidates.map((c) => c.relPath));
+  const byPath = new Map(candidates.map((c) => [c.relPath, c.text]));
+  const selected = prioritized.slice(0, maxFiles).map((relPath) => ({
+    relPath,
+    text: byPath.get(relPath) ?? "",
+  }));
+
+  return { allCandidateCount, files: selected };
+}
+
+async function scanPublicGitHubViaTarball(params: {
+  owner: string;
+  repo: string;
+  branch?: string;
+  maxFiles?: number;
+}): Promise<CodebaseScanResult> {
+  const ref = params.branch?.trim() || "HEAD";
+  const tarballUrl = `https://codeload.github.com/${encodeURIComponent(params.owner)}/${encodeURIComponent(params.repo)}/tar.gz/${encodeURIComponent(ref)}`;
+  const resp = await fetch(tarballUrl, {
+    headers: { "User-Agent": "BugPilot-Scanner/1.0" },
+    signal: AbortSignal.timeout(20000),
+  });
+  if (!resp.ok) {
+    throw new Error(`GitHub archive download returned HTTP ${resp.status}.`);
+  }
+
+  const gzBuffer = Buffer.from(await resp.arrayBuffer());
+  const tarBuffer = gunzipSync(gzBuffer);
+  const maxFiles = params.maxFiles ?? 100;
+  const { allCandidateCount, files } = extractTarTextFiles(tarBuffer, maxFiles);
+
+  const findings: ScanFinding[] = [];
+  const scannedRelPaths: string[] = [];
+  for (const file of files) {
+    scannedRelPaths.push(file.relPath);
+    findings.push(...scanSourceText(file.relPath, file.text));
+    if (findings.length >= 40) break;
+  }
+
+  const cappedFindings = findings.slice(0, 40);
+  return {
+    source: `github:${params.owner}/${params.repo}@${ref}`,
+    scannedFiles: scannedRelPaths.length,
+    findings: cappedFindings,
+    gitContext: {
+      isGitRepo: true,
+      branch: params.branch?.trim() || "main",
+      recentCommits: [],
+      modifiedFiles: [],
+      diffFindingsCount: 0,
+    },
+    summary: buildScanSummary(scannedRelPaths, allCandidateCount, cappedFindings),
+  };
+}
+
 async function scanPublicGitHubViaClone(params: {
   owner: string;
   repo: string;
   branch?: string;
   maxFiles?: number;
 }): Promise<CodebaseScanResult> {
+  try {
+    return await scanPublicGitHubViaTarball(params);
+  } catch {
+    // Fall back to git clone if tarball download fails
+  }
   const tmpDir = mkdtempSync(path.join(os.tmpdir(), "bugpilot-scan-"));
   const repoUrl = `https://github.com/${params.owner}/${params.repo}.git`;
   const maxFiles = params.maxFiles ?? 40;
