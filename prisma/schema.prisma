@@ -70,7 +70,7 @@ model PlanConfig {
   maxProjects       Int
   maxMonthlyEvents  Int
   retentionDays     Int
-  aiAnalysisEnabled Boolean        @default(false)
+  aiAnalysisEnabled Boolean        @default(true)
   priceMonthlyCents Int
   isActive          Boolean        @default(true)
   createdAt         DateTime       @default(now())

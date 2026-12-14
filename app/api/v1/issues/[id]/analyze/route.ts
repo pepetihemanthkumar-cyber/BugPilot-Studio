@@ -46,12 +46,7 @@ export async function POST(
             language: true,
             organization: {
               select: {
-                plan: {
-                  select: {
-                    name: true,
-                    aiAnalysisEnabled: true,
-                  },
-                },
+                id: true,
               },
             },
           },
@@ -79,16 +74,6 @@ export async function POST(
       "ADMIN",
       "DEVELOPER",
     ]);
-
-    if (!issue.project.organization.plan.aiAnalysisEnabled) {
-      return NextResponse.json(
-        {
-          error: `AI Root Cause Analysis is not enabled on your ${issue.project.organization.plan.name} plan.`,
-          code: "AI_PLAN_DISABLED",
-        },
-        { status: 403 },
-      );
-    }
 
     const [corroboratingLogs, corroboratingSpans, sessionReplays, codebaseFindings] =
       await Promise.all([
