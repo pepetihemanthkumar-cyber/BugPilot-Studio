@@ -155,6 +155,56 @@ async function persistScanFindings(
   return enriched;
 }
 
+function formatHtmlLineByLine(html: string): string {
+  const tokens = html
+    .replace(/>\s*</g, ">\n<")
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean);
+
+  const voidTags = new Set([
+    "area",
+    "base",
+    "br",
+    "col",
+    "embed",
+    "hr",
+    "img",
+    "input",
+    "link",
+    "meta",
+    "param",
+    "source",
+    "track",
+    "wbr",
+  ]);
+
+  let indent = 0;
+  const formatted: string[] = [];
+  for (const token of tokens) {
+    const isClosing = /^<\/[A-Za-z0-9-]+/.test(token);
+    if (isClosing) {
+      indent = Math.max(0, indent - 1);
+    }
+
+    formatted.push(`${"  ".repeat(indent)}${token}`);
+
+    const openMatch = /^<([A-Za-z0-9-]+)(?:\s|>|$)/.exec(token);
+    if (openMatch?.[1]) {
+      const tag = openMatch[1].toLowerCase();
+      const selfClosing =
+        token.endsWith("/>") ||
+        voidTags.has(tag) ||
+        token.includes(`</${tag}>`);
+      if (!selfClosing && !token.startsWith("<!")) {
+        indent = Math.min(12, indent + 1);
+      }
+    }
+  }
+
+  return formatted.join("\n");
+}
+
 export async function POST(request: Request): Promise<NextResponse> {
   let rawBody: unknown;
   try {
@@ -267,12 +317,18 @@ export async function POST(request: Request): Promise<NextResponse> {
         if (contentType.includes("application/json")) {
           try {
             const parsedJson = JSON.parse(rawText) as unknown;
-            bodyPreview = JSON.stringify(parsedJson, null, 2).slice(0, 6000);
+            bodyPreview = JSON.stringify(parsedJson, null, 2).slice(0, 12000);
           } catch {
-            bodyPreview = rawText.slice(0, 6000);
+            bodyPreview = rawText.slice(0, 12000);
           }
+        } else if (
+          contentType.includes("text/html") ||
+          contentType.includes("application/xml") ||
+          rawText.trimStart().startsWith("<")
+        ) {
+          bodyPreview = formatHtmlLineByLine(rawText).slice(0, 12000);
         } else {
-          bodyPreview = rawText.slice(0, 6000);
+          bodyPreview = rawText.slice(0, 12000);
         }
       } catch (err: unknown) {
         probeError =

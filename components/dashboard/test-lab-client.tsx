@@ -550,7 +550,7 @@ export function TestLabClient({
                     )}
                   </button>
                 </div>
-                <pre className="max-h-96 overflow-auto border border-[var(--border-subtle)] bg-black/70 p-4 font-mono text-xs text-white/85">
+                <pre className="max-h-96 overflow-auto whitespace-pre-wrap break-words border border-[var(--border-subtle)] bg-black/70 p-4 font-mono text-xs leading-relaxed text-white/85">
                   {httpResult.bodyPreview || "(empty response body)"}
                 </pre>
               </div>
