@@ -17,6 +17,12 @@ const assistantRequestSchema = z
         "Invalid image format. Upload a PNG, JPEG, WEBP, or GIF screenshot.",
       )
       .optional(),
+    attachmentFile: z
+      .object({
+        name: z.string().trim().min(1).max(200),
+        content: z.string().min(1).max(40_000),
+      })
+      .optional(),
     history: z
       .array(
         z.object({
@@ -29,8 +35,11 @@ const assistantRequestSchema = z
       .default([]),
   })
   .refine(
-    (data) => data.message.length > 0 || Boolean(data.imageDataUrl),
-    { message: "Please enter a question or attach a screenshot." },
+    (data) =>
+      data.message.length > 0 ||
+      Boolean(data.imageDataUrl) ||
+      Boolean(data.attachmentFile),
+    { message: "Please enter a question or attach a file/screenshot." },
   );
 
 const assistantOutputSchema = z.object({
@@ -276,6 +285,7 @@ async function queryConfiguredLlm(
   history: Array<{ role: "user" | "assistant"; content: string }>,
   snapshot: WorkspaceSnapshot,
   imageDataUrl?: string,
+  attachmentFile?: { name: string; content: string },
 ): Promise<AssistantOutput | null> {
   const apiKey = process.env.LLM_API_KEY?.trim();
   const baseUrl = process.env.LLM_API_BASE_URL?.trim();
@@ -338,7 +348,15 @@ Return ONLY a valid JSON object:
   const effectiveQuestion =
     message.trim().length > 0
       ? scrubSecrets(message)
-      : "Analyze this screenshot carefully: explain what is shown, highlight any errors/status/metrics or issues, and suggest concrete next steps.";
+      : attachmentFile
+        ? `Analyze the attached file "${attachmentFile.name}" and explain any issues, errors, or next steps.`
+        : "Analyze this screenshot carefully: explain what is shown, highlight any errors/status/metrics or issues, and suggest concrete next steps.";
+
+  const fileSection = attachmentFile
+    ? `\n\nAttached file (${attachmentFile.name}):\n\`\`\`\n${scrubSecrets(attachmentFile.content).slice(0, 20_000)}\n\`\`\``
+    : "";
+
+  const textPrompt = `Current route: ${currentPath ?? "/dashboard"}\nQuestion: ${effectiveQuestion}${fileSection}`;
 
   const userContent:
     | string
@@ -349,14 +367,14 @@ Return ONLY a valid JSON object:
     ? [
         {
           type: "text",
-          text: `Current route: ${currentPath ?? "/dashboard"}\nQuestion: ${effectiveQuestion}`,
+          text: textPrompt,
         },
         {
           type: "image_url",
           image_url: { url: imageDataUrl },
         },
       ]
-    : `Current route: ${currentPath ?? "/dashboard"}\nQuestion: ${effectiveQuestion}`;
+    : textPrompt;
 
   const callModel = async (targetModel: string) =>
     fetch(`${normalizedBaseUrl}/chat/completions`, {
@@ -432,7 +450,8 @@ export async function POST(request: Request): Promise<NextResponse> {
       );
     }
 
-    const { message, currentPath, imageDataUrl, history } = parsed.data;
+    const { message, currentPath, imageDataUrl, attachmentFile, history } =
+      parsed.data;
     const orgIds = session.organizations.map((org) => org.organizationId);
     const primaryOrgName =
       session.organizations[0]?.name ?? "Personal Workspace";
@@ -444,11 +463,13 @@ export async function POST(request: Request): Promise<NextResponse> {
       history,
       snapshot,
       imageDataUrl,
+      attachmentFile,
     );
     const result =
       llmAnswer ??
       buildFallbackAnswer(
-        message || (imageDataUrl ? "screenshot" : ""),
+        message ||
+          (attachmentFile ? attachmentFile.name : imageDataUrl ? "screenshot" : ""),
         currentPath,
         snapshot,
       );

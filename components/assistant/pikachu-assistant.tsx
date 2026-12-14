@@ -5,10 +5,14 @@ import { usePathname, useRouter } from "next/navigation";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   ArrowUpRight,
-  ImagePlus,
+  Camera,
+  FileText,
+  Image as ImageIcon,
   Loader2,
   Mic,
   MicOff,
+  Monitor,
+  Plus,
   Send,
   SquarePen,
   Volume2,
@@ -25,6 +29,7 @@ interface ChatMessage {
   role: "user" | "assistant";
   content: string;
   imageDataUrl?: string | null;
+  attachmentFileName?: string | null;
   suggestedRoute?: string | null;
   suggestedLabel?: string | null;
 }
@@ -185,6 +190,7 @@ function writeMessagesSnapshot(nextMessages: ChatMessage[]): void {
       id: msg.id,
       role: msg.role,
       content: msg.content,
+      attachmentFileName: msg.attachmentFileName,
       suggestedRoute: msg.suggestedRoute,
       suggestedLabel: msg.suggestedLabel,
     }));
@@ -367,13 +373,22 @@ export function PikachuAssistant() {
     name: string;
     dataUrl: string;
   } | null>(null);
+  const [pendingFile, setPendingFile] = useState<{
+    name: string;
+    content: string;
+  } | null>(null);
+  const [attachMenuOpen, setAttachMenuOpen] = useState(false);
+  const [cameraOpen, setCameraOpen] = useState(false);
   const [sending, setSending] = useState(false);
   const [voiceEnabled, setVoiceEnabled] = useState(false);
   const [listening, setListening] = useState(false);
   const [voiceStatus, setVoiceStatus] = useState<string | null>(null);
 
   const recognitionRef = useRef<SpeechRecognitionInstanceLike | null>(null);
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const photoInputRef = useRef<HTMLInputElement | null>(null);
+  const docFileInputRef = useRef<HTMLInputElement | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const cameraStreamRef = useRef<MediaStream | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const voicesRef = useRef<SpeechSynthesisVoice[]>([]);
   const launcherRef = useRef<HTMLButtonElement | null>(null);
@@ -519,9 +534,35 @@ export function PikachuAssistant() {
     }
   }
 
+  function stopCameraStream() {
+    if (cameraStreamRef.current) {
+      for (const track of cameraStreamRef.current.getTracks()) {
+        track.stop();
+      }
+      cameraStreamRef.current = null;
+    }
+    setCameraOpen(false);
+  }
+
+  useEffect(() => {
+    if (!cameraOpen || !videoRef.current || !cameraStreamRef.current) return;
+    videoRef.current.srcObject = cameraStreamRef.current;
+    void videoRef.current.play().catch(() => {});
+  }, [cameraOpen]);
+
+  useEffect(() => {
+    return () => {
+      if (cameraStreamRef.current) {
+        for (const track of cameraStreamRef.current.getTracks()) {
+          track.stop();
+        }
+      }
+    };
+  }, []);
+
   async function attachImageFile(file: File) {
     if (!file.type.startsWith("image/")) {
-      setVoiceStatus("Please select an image screenshot.");
+      setVoiceStatus("Please select an image file.");
       return;
     }
     try {
@@ -533,16 +574,132 @@ export function PikachuAssistant() {
       setPikachuState("jumping");
       setVoiceStatus(null);
     } catch {
-      setVoiceStatus("Could not load screenshot.");
+      setVoiceStatus("Could not load image.");
     }
   }
 
-  function handleFileChange(event: React.ChangeEvent<HTMLInputElement>) {
+  function handlePhotoFileChange(event: React.ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
     event.target.value = "";
     if (file) {
       void attachImageFile(file);
     }
+  }
+
+  async function handleDocFileChange(
+    event: React.ChangeEvent<HTMLInputElement>,
+  ) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    if (file.type.startsWith("image/")) {
+      await attachImageFile(file);
+      return;
+    }
+    try {
+      const text = await file.text();
+      if (!text.trim()) {
+        setVoiceStatus("Selected file is empty.");
+        return;
+      }
+      setPendingFile({
+        name: file.name,
+        content: text.slice(0, 40_000),
+      });
+      setPikachuState("jumping");
+      setVoiceStatus(null);
+    } catch {
+      setVoiceStatus("Could not read file.");
+    }
+  }
+
+  async function handleTakeScreenshot() {
+    setAttachMenuOpen(false);
+    if (
+      typeof navigator === "undefined" ||
+      !navigator.mediaDevices?.getDisplayMedia
+    ) {
+      setVoiceStatus("Screen capture not supported in this browser.");
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getDisplayMedia({
+        video: true,
+      });
+      const video = document.createElement("video");
+      video.srcObject = stream;
+      video.muted = true;
+      await video.play();
+      await new Promise((r) => setTimeout(r, 150));
+
+      const maxDim = 1280;
+      const scale = Math.min(
+        1,
+        maxDim / Math.max(video.videoWidth || 1280, video.videoHeight || 720),
+      );
+      const width = Math.max(1, Math.round((video.videoWidth || 1280) * scale));
+      const height = Math.max(1, Math.round((video.videoHeight || 720) * scale));
+      const canvas = document.createElement("canvas");
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext("2d");
+      if (ctx) {
+        ctx.drawImage(video, 0, 0, width, height);
+        const dataUrl = canvas.toDataURL("image/jpeg", 0.85);
+        setPendingImage({ name: "screenshot.jpg", dataUrl });
+        setPikachuState("jumping");
+        setVoiceStatus(null);
+      }
+      for (const track of stream.getTracks()) {
+        track.stop();
+      }
+    } catch {
+      setVoiceStatus("Screen capture cancelled or denied.");
+    }
+  }
+
+  async function handleOpenCamera() {
+    setAttachMenuOpen(false);
+    if (
+      typeof navigator === "undefined" ||
+      !navigator.mediaDevices?.getUserMedia
+    ) {
+      setVoiceStatus("Camera not supported in this browser.");
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: true,
+      });
+      cameraStreamRef.current = stream;
+      setCameraOpen(true);
+      setVoiceStatus(null);
+    } catch {
+      setVoiceStatus("Camera permission denied or unavailable.");
+    }
+  }
+
+  function handleCapturePhoto() {
+    const video = videoRef.current;
+    if (!video) return;
+    const maxDim = 1280;
+    const scale = Math.min(
+      1,
+      maxDim / Math.max(video.videoWidth || 640, video.videoHeight || 480),
+    );
+    const width = Math.max(1, Math.round((video.videoWidth || 640) * scale));
+    const height = Math.max(1, Math.round((video.videoHeight || 480) * scale));
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext("2d");
+    if (ctx) {
+      ctx.drawImage(video, 0, 0, width, height);
+      const dataUrl = canvas.toDataURL("image/jpeg", 0.85);
+      setPendingImage({ name: "camera-photo.jpg", dataUrl });
+      setPikachuState("jumping");
+    }
+    stopCameraStream();
   }
 
   function handleInputPaste(event: React.ClipboardEvent<HTMLInputElement>) {
@@ -563,20 +720,28 @@ export function PikachuAssistant() {
 
   async function sendQuestion(rawText: string) {
     const trimmed = rawText.trim();
-    const attached = pendingImage;
-    if ((!trimmed && !attached) || sending) return;
+    const attachedImg = pendingImage;
+    const attachedFile = pendingFile;
+    if ((!trimmed && !attachedImg && !attachedFile) || sending) return;
 
     const userMsg: ChatMessage = {
       id: nextMessageId("user"),
       role: "user",
-      content: trimmed || "Analyze this screenshot.",
-      ...(attached ? { imageDataUrl: attached.dataUrl } : {}),
+      content:
+        trimmed ||
+        (attachedFile
+          ? `Analyze attached file: ${attachedFile.name}`
+          : "Analyze this screenshot."),
+      ...(attachedImg ? { imageDataUrl: attachedImg.dataUrl } : {}),
+      ...(attachedFile ? { attachmentFileName: attachedFile.name } : {}),
     };
 
     const nextMessages = [...messages, userMsg];
     writeMessagesSnapshot(nextMessages);
     setInput("");
     setPendingImage(null);
+    setPendingFile(null);
+    setAttachMenuOpen(false);
     setSending(true);
     setPikachuState("thinking");
 
@@ -587,7 +752,8 @@ export function PikachuAssistant() {
         body: JSON.stringify({
           message: trimmed,
           currentPath: pathname,
-          ...(attached ? { imageDataUrl: attached.dataUrl } : {}),
+          ...(attachedImg ? { imageDataUrl: attachedImg.dataUrl } : {}),
+          ...(attachedFile ? { attachmentFile: attachedFile } : {}),
           history: nextMessages.slice(-6).map((m) => ({
             role: m.role,
             content: m.content,
@@ -691,9 +857,12 @@ export function PikachuAssistant() {
     if (synthesisSupported) {
       window.speechSynthesis.cancel();
     }
+    stopCameraStream();
     writeMessagesSnapshot(INITIAL_MESSAGES);
     setInput("");
     setPendingImage(null);
+    setPendingFile(null);
+    setAttachMenuOpen(false);
     setVoiceStatus(null);
     setPikachuState("jumping");
   }
@@ -850,6 +1019,12 @@ export function PikachuAssistant() {
                         className="mb-2 max-h-40 w-auto border border-white/15 object-contain"
                       />
                     ) : null}
+                    {msg.attachmentFileName ? (
+                      <div className="mb-2 inline-flex items-center gap-1.5 border border-white/15 bg-black/50 px-2 py-1 font-mono text-[10px] text-white/80">
+                        <FileText className="h-3 w-3" aria-hidden="true" />
+                        <span>{msg.attachmentFileName}</span>
+                      </div>
+                    ) : null}
                     <p className="whitespace-pre-wrap">{msg.content}</p>
                   </div>
 
@@ -891,27 +1066,81 @@ export function PikachuAssistant() {
               ))}
             </div>
 
-            {pendingImage ? (
-              <div className="flex items-center justify-between gap-2 border-t border-white/15 bg-[#0D0D0D] px-4 py-2">
-                <div className="flex min-w-0 items-center gap-2.5">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    src={pendingImage.dataUrl}
-                    alt="Screenshot preview"
-                    className="h-10 w-14 shrink-0 border border-white/20 object-cover"
-                  />
-                  <span className="truncate font-mono text-[10px] text-white/80">
-                    {pendingImage.name}
-                  </span>
+            {cameraOpen ? (
+              <div className="space-y-2 border-t border-white/15 bg-[#0D0D0D] p-3">
+                <video
+                  ref={videoRef}
+                  muted
+                  playsInline
+                  className="max-h-40 w-full border border-white/20 bg-black object-cover"
+                />
+                <div className="flex items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={stopCameraStream}
+                    className="border border-white/15 px-3 py-1 font-mono text-[10px] uppercase tracking-[0.15em] text-white/75 hover:text-white"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleCapturePhoto}
+                    className="silver-button inline-flex items-center gap-1.5 px-3 py-1 text-[10px] font-medium"
+                  >
+                    <Camera className="h-3 w-3" aria-hidden="true" />
+                    <span>Capture Photo</span>
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  aria-label="Remove screenshot"
-                  onClick={() => setPendingImage(null)}
-                  className="flex h-6 w-6 shrink-0 items-center justify-center border border-white/15 text-white/70 hover:border-white/30 hover:text-white"
-                >
-                  <X className="h-3 w-3" aria-hidden="true" />
-                </button>
+              </div>
+            ) : null}
+
+            {pendingImage || pendingFile ? (
+              <div className="flex flex-wrap items-center gap-2 border-t border-white/15 bg-[#0D0D0D] px-4 py-2">
+                {pendingImage ? (
+                  <div className="flex min-w-0 flex-1 items-center justify-between gap-2">
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={pendingImage.dataUrl}
+                        alt="Screenshot preview"
+                        className="h-10 w-14 shrink-0 border border-white/20 object-cover"
+                      />
+                      <span className="truncate font-mono text-[10px] text-white/80">
+                        {pendingImage.name}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      aria-label="Remove screenshot"
+                      onClick={() => setPendingImage(null)}
+                      className="flex h-6 w-6 shrink-0 items-center justify-center border border-white/15 text-white/70 hover:border-white/30 hover:text-white"
+                    >
+                      <X className="h-3 w-3" aria-hidden="true" />
+                    </button>
+                  </div>
+                ) : null}
+
+                {pendingFile ? (
+                  <div className="flex min-w-0 flex-1 items-center justify-between gap-2">
+                    <div className="flex min-w-0 items-center gap-2">
+                      <FileText
+                        className="h-3.5 w-3.5 shrink-0 text-white/75"
+                        aria-hidden="true"
+                      />
+                      <span className="truncate font-mono text-[10px] text-white/80">
+                        {pendingFile.name}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      aria-label="Remove file"
+                      onClick={() => setPendingFile(null)}
+                      className="flex h-6 w-6 shrink-0 items-center justify-center border border-white/15 text-white/70 hover:border-white/30 hover:text-white"
+                    >
+                      <X className="h-3 w-3" aria-hidden="true" />
+                    </button>
+                  </div>
+                ) : null}
               </div>
             ) : null}
 
@@ -920,28 +1149,87 @@ export function PikachuAssistant() {
                 event.preventDefault();
                 void sendQuestion(input);
               }}
-              className="flex items-center gap-2 border-t border-white/15 bg-[#0A0A0A] p-3"
+              className="relative flex items-center gap-2 border-t border-white/15 bg-[#0A0A0A] p-3"
             >
               <input
-                ref={fileInputRef}
+                ref={photoInputRef}
                 type="file"
                 accept="image/png,image/jpeg,image/webp,image/gif"
-                onChange={handleFileChange}
+                onChange={handlePhotoFileChange}
+                className="sr-only"
+              />
+              <input
+                ref={docFileInputRef}
+                type="file"
+                accept=".txt,.log,.json,.ts,.tsx,.js,.jsx,.mjs,.cjs,.py,.java,.go,.php,.rb,.rs,.cs,.sql,.md,.yml,.yaml,.csv,.xml,.html,.css"
+                onChange={(event) => void handleDocFileChange(event)}
                 className="sr-only"
               />
 
+              {attachMenuOpen ? (
+                <div
+                  role="menu"
+                  aria-label="Attachment options"
+                  className="absolute bottom-14 left-3 z-50 w-48 border border-white/20 bg-[#141414] py-1.5"
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setAttachMenuOpen(false);
+                      docFileInputRef.current?.click();
+                    }}
+                    className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left font-mono text-[11px] text-white/90 hover:bg-white/[0.08]"
+                  >
+                    <FileText className="h-3.5 w-3.5 text-white/70" aria-hidden="true" />
+                    <span>Upload file</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setAttachMenuOpen(false);
+                      photoInputRef.current?.click();
+                    }}
+                    className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left font-mono text-[11px] text-white/90 hover:bg-white/[0.08]"
+                  >
+                    <ImageIcon className="h-3.5 w-3.5 text-white/70" aria-hidden="true" />
+                    <span>Upload photo</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => void handleTakeScreenshot()}
+                    className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left font-mono text-[11px] text-white/90 hover:bg-white/[0.08]"
+                  >
+                    <Monitor className="h-3.5 w-3.5 text-white/70" aria-hidden="true" />
+                    <span>Take screenshot</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => void handleOpenCamera()}
+                    className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left font-mono text-[11px] text-white/90 hover:bg-white/[0.08]"
+                  >
+                    <Camera className="h-3.5 w-3.5 text-white/70" aria-hidden="true" />
+                    <span>Take photo</span>
+                  </button>
+                </div>
+              ) : null}
+
               <button
                 type="button"
-                aria-label="Upload screenshot"
-                title="Upload or paste screenshot"
-                onClick={() => fileInputRef.current?.click()}
+                aria-label="Add attachment"
+                aria-expanded={attachMenuOpen}
+                title="Upload file, photo, screenshot, or camera"
+                onClick={() => setAttachMenuOpen((prev) => !prev)}
                 className={`flex h-9 w-9 shrink-0 items-center justify-center border ${
-                  pendingImage
+                  attachMenuOpen || pendingImage || pendingFile
                     ? "border-white bg-white text-black"
                     : "border-white/15 bg-[#111111] text-white/75 hover:border-white/30 hover:text-white"
                 }`}
               >
-                <ImagePlus className="h-3.5 w-3.5" aria-hidden="true" />
+                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
               </button>
 
               <button
@@ -972,8 +1260,8 @@ export function PikachuAssistant() {
                 onChange={(event) => setInput(event.target.value)}
                 onPaste={handleInputPaste}
                 placeholder={
-                  pendingImage
-                    ? "Ask about this screenshot (or press Send)..."
+                  pendingImage || pendingFile
+                    ? "Ask about attachment (or press Send)..."
                     : "Ask Pikachu or paste a screenshot..."
                 }
                 className="flex-1 border border-white/15 bg-[#111111] px-3 py-2 text-xs text-white placeholder:text-white/35 focus:border-white/35 focus:outline-none"
@@ -981,7 +1269,9 @@ export function PikachuAssistant() {
 
               <button
                 type="submit"
-                disabled={sending || (!input.trim() && !pendingImage)}
+                disabled={
+                  sending || (!input.trim() && !pendingImage && !pendingFile)
+                }
                 aria-label="Send message"
                 className="silver-button flex h-9 w-9 shrink-0 items-center justify-center disabled:opacity-50"
               >
