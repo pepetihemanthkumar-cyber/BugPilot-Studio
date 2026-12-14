@@ -3,7 +3,11 @@ import { prisma } from "@/lib/prisma";
 import { requireOrgAccess } from "@/lib/auth/session";
 import { handleApiAuthError } from "@/lib/auth/project-access";
 import { EncryptionConfigError, decryptSecret } from "@/lib/security/crypto";
-import { GitHubApiError, createFixPullRequest } from "@/lib/github/client";
+import {
+  GitHubApiError,
+  createFixPullRequest,
+  validateRepoFilePath,
+} from "@/lib/github/client";
 import { recordAuditLog } from "@/lib/security/audit";
 
 interface RouteContext {
@@ -75,7 +79,7 @@ export async function POST(
     }
 
     const ghConn = patch.issue.project.githubConnection;
-    if (!ghConn) {
+    if (!ghConn || !ghConn.repoOwner.trim() || !ghConn.repoName.trim()) {
       return NextResponse.json(
         {
           error:
@@ -86,7 +90,24 @@ export async function POST(
       );
     }
 
-    const accessToken = decryptSecret(ghConn.encryptedToken);
+    const safeFilePath = validateRepoFilePath(patch.filePath);
+
+    let accessToken: string;
+    try {
+      accessToken = decryptSecret(ghConn.encryptedToken);
+    } catch (decryptErr: unknown) {
+      if (decryptErr instanceof EncryptionConfigError) {
+        throw decryptErr;
+      }
+      return NextResponse.json(
+        {
+          error: "Connected GitHub token could not be decrypted. Reconnect GitHub in Project Settings.",
+          code: "GITHUB_TOKEN_INVALID",
+        },
+        { status: 400 },
+      );
+    }
+
     if (!accessToken) {
       return NextResponse.json(
         { error: "Connected GitHub token is missing or empty.", code: "GITHUB_NOT_CONNECTED" },
@@ -104,7 +125,7 @@ export async function POST(
       repo: ghConn.repoName,
       baseBranch: ghConn.defaultBranch,
       branchName,
-      filePath: patch.filePath,
+      filePath: safeFilePath,
       newContent: patch.afterCode,
       title: `fix: ${patch.issue.title}`.slice(0, 120),
       body: [

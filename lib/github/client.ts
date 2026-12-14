@@ -113,6 +113,22 @@ interface GitHubPrResponse {
   number: number;
 }
 
+export function validateRepoFilePath(filePath: string): string {
+  const normalized = filePath.trim().replace(/^\/+/, "");
+  if (
+    !normalized ||
+    normalized.includes("\0") ||
+    normalized.includes("\\") ||
+    normalized.split("/").some((seg) => seg === "" || seg === "." || seg === "..")
+  ) {
+    throw new GitHubApiError(
+      400,
+      `Invalid target repository file path: "${filePath}".`,
+    );
+  }
+  return normalized;
+}
+
 /**
  * Creates a branch from baseBranch, commits updated file content, and opens a GitHub PR.
  */
@@ -121,25 +137,35 @@ export async function createFixPullRequest(
 ): Promise<{ prUrl: string; prNumber: number; branchName: string }> {
   const ownerEnc = encodeURIComponent(input.owner);
   const repoEnc = encodeURIComponent(input.repo);
+  const normalizedPath = validateRepoFilePath(input.filePath);
 
   const baseRef = await githubFetch<GitRefResponse>(
     `/repos/${ownerEnc}/${repoEnc}/git/ref/heads/${encodeURIComponent(input.baseBranch)}`,
     input.token,
   );
 
-  await githubFetch<GitRefResponse>(
-    `/repos/${ownerEnc}/${repoEnc}/git/refs`,
-    input.token,
-    {
-      method: "POST",
-      body: JSON.stringify({
-        ref: `refs/heads/${input.branchName}`,
-        sha: baseRef.object.sha,
-      }),
-    },
-  );
+  try {
+    await githubFetch<GitRefResponse>(
+      `/repos/${ownerEnc}/${repoEnc}/git/refs`,
+      input.token,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          ref: `refs/heads/${input.branchName}`,
+          sha: baseRef.object.sha,
+        }),
+      },
+    );
+  } catch (err: unknown) {
+    if (err instanceof GitHubApiError && err.status === 422) {
+      throw new GitHubApiError(
+        409,
+        `Branch "${input.branchName}" already exists on ${input.owner}/${input.repo}.`,
+      );
+    }
+    throw err;
+  }
 
-  const normalizedPath = input.filePath.replace(/^\/+/, "");
   const encodedFilePath = normalizedPath
     .split("/")
     .map((segment) => encodeURIComponent(segment))

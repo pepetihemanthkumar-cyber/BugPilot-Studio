@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { requireOrgAccess } from "@/lib/auth/session";
 import { handleApiAuthError } from "@/lib/auth/project-access";
 import { runRegressionTestSchema } from "@/lib/validators/regression-tests";
+import { redactSensitiveData } from "@/lib/ingest/redact";
 
 interface RouteContext {
   params: Promise<{ id: string }>;
@@ -36,9 +37,28 @@ async function executeHttpTestCommand(command: string): Promise<{
   const target = parseHttpTestCommand(command);
   if (!target) return null;
 
+  let parsedUrl: URL;
+  try {
+    parsedUrl = new URL(target.url);
+    if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") {
+      return {
+        status: "FAILED",
+        durationMs: 1,
+        notes: `Rejected unsupported protocol "${parsedUrl.protocol}" for ${target.method} check.`,
+      };
+    }
+  } catch {
+    return {
+      status: "FAILED",
+      durationMs: 1,
+      notes: `Invalid HTTP target URL in testCommand: ${target.url.slice(0, 120)}`,
+    };
+  }
+
+  const safeTargetDisplay = `${parsedUrl.origin}${parsedUrl.pathname}`;
   const startedAt = Date.now();
   try {
-    const response = await fetch(target.url, {
+    const response = await fetch(parsedUrl.toString(), {
       method: target.method,
       signal: AbortSignal.timeout(10000),
     });
@@ -46,24 +66,26 @@ async function executeHttpTestCommand(command: string): Promise<{
     const bodyText = await response.text();
     const preview = bodyText.replace(/\s+/g, " ").trim().slice(0, 200);
     const passed = response.status >= 200 && response.status < 400;
+    const rawNotes = `${target.method} ${safeTargetDisplay} -> HTTP ${response.status} (${durationMs}ms)${preview ? ` | ${preview}` : ""}`;
+    const redacted = redactSensitiveData({ notes: rawNotes });
+    const safeNotes =
+      typeof redacted.notes === "string" ? redacted.notes : rawNotes;
     return {
       status: passed ? "PASSED" : "FAILED",
       durationMs,
-      notes: `${target.method} ${target.url} -> HTTP ${response.status} (${durationMs}ms)${preview ? ` | ${preview}` : ""}`.slice(
-        0,
-        1000,
-      ),
+      notes: safeNotes.slice(0, 1000),
     };
   } catch (error: unknown) {
     const durationMs = Math.max(1, Date.now() - startedAt);
     const message = error instanceof Error ? error.message : "Network error";
+    const rawNotes = `${target.method} ${safeTargetDisplay} -> ERROR (${durationMs}ms): ${message}`;
+    const redacted = redactSensitiveData({ notes: rawNotes });
+    const safeNotes =
+      typeof redacted.notes === "string" ? redacted.notes : rawNotes;
     return {
       status: "FAILED",
       durationMs,
-      notes: `${target.method} ${target.url} -> ERROR (${durationMs}ms): ${message}`.slice(
-        0,
-        1000,
-      ),
+      notes: safeNotes.slice(0, 1000),
     };
   }
 }

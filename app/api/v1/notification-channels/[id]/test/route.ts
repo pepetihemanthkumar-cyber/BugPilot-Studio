@@ -4,6 +4,7 @@ import { requireOrgAccess } from "@/lib/auth/session";
 import { handleApiAuthError } from "@/lib/auth/project-access";
 import { decryptSecret } from "@/lib/security/crypto";
 import { recordAuditLog } from "@/lib/security/audit";
+import { redactSensitiveData } from "@/lib/ingest/redact";
 
 interface RouteContext {
   params: Promise<{ id: string }>;
@@ -70,12 +71,12 @@ export async function POST(
         action: "notification_channel.tested",
         targetType: "NotificationChannel",
         targetId: channel.id,
-        metadata: {
+        metadata: redactSensitiveData({
           channelName: channel.name,
           channelType: channel.type,
           ok: response.ok,
           statusCode: response.status,
-        },
+        }),
       });
 
       return NextResponse.json(
@@ -87,9 +88,14 @@ export async function POST(
         { status: 200 },
       );
     } catch (fetchError: unknown) {
-      const errMessage =
+      const rawMessage =
         fetchError instanceof Error
           ? fetchError.message
+          : "Webhook request failed.";
+      const redactedPayload = redactSensitiveData({ error: rawMessage });
+      const errMessage =
+        typeof redactedPayload.error === "string"
+          ? redactedPayload.error
           : "Webhook request failed.";
 
       await recordAuditLog({
@@ -98,11 +104,11 @@ export async function POST(
         action: "notification_channel.test_failed",
         targetType: "NotificationChannel",
         targetId: channel.id,
-        metadata: {
+        metadata: redactSensitiveData({
           channelName: channel.name,
           channelType: channel.type,
           error: errMessage,
-        },
+        }),
       });
 
       return NextResponse.json(
