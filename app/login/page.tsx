@@ -4,6 +4,7 @@ import { Suspense, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Loader2 } from "lucide-react";
 import { AuthShell } from "@/components/ui/auth-shell";
+import { GoogleAuthButton } from "@/components/ui/google-auth-button";
 
 interface AuthErrorResponse {
   error?: string;
@@ -16,14 +17,30 @@ function getSafeRedirectPath(rawNext: string | null): string {
   return rawNext;
 }
 
+function getOAuthErrorMessage(code: string | null): string | null {
+  if (code === "google_not_configured") {
+    return "Google Sign-In is not configured yet. Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in your environment.";
+  }
+  if (code === "google_unverified_email") {
+    return "Your Google account email is not verified.";
+  }
+  if (code === "google_auth_failed") {
+    return "Google Sign-In could not be completed. Please try again.";
+  }
+  return null;
+}
+
 function LoginForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const nextPath = getSafeRedirectPath(searchParams.get("next"));
+  const oauthErrorMessage = getOAuthErrorMessage(searchParams.get("error"));
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string | null>(
+    oauthErrorMessage,
+  );
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
@@ -128,6 +145,16 @@ function LoginForm() {
             <span>Sign In</span>
           )}
         </button>
+
+        <div className="relative flex items-center py-1">
+          <div className="flex-1 border-t border-[var(--border-subtle)]" />
+          <span className="px-3 font-mono text-[10px] uppercase tracking-[0.25em] text-white/40">
+            or
+          </span>
+          <div className="flex-1 border-t border-[var(--border-subtle)]" />
+        </div>
+
+        <GoogleAuthButton nextPath={nextPath} />
       </form>
     </AuthShell>
   );

@@ -4,6 +4,7 @@ import { Suspense, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Loader2 } from "lucide-react";
 import { AuthShell } from "@/components/ui/auth-shell";
+import { GoogleAuthButton } from "@/components/ui/google-auth-button";
 
 interface AuthErrorResponse {
   error?: string;
@@ -183,6 +184,16 @@ function RegisterForm() {
             <span>Create Account</span>
           )}
         </button>
+
+        <div className="relative flex items-center py-1">
+          <div className="flex-1 border-t border-[var(--border-subtle)]" />
+          <span className="px-3 font-mono text-[10px] uppercase tracking-[0.25em] text-white/40">
+            or
+          </span>
+          <div className="flex-1 border-t border-[var(--border-subtle)]" />
+        </div>
+
+        <GoogleAuthButton nextPath={nextPath} />
       </form>
     </AuthShell>
   );
