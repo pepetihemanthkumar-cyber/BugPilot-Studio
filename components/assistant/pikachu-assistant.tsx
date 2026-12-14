@@ -10,6 +10,7 @@ import {
   Mic,
   MicOff,
   Send,
+  SquarePen,
   Volume2,
   VolumeX,
   X,
@@ -686,6 +687,17 @@ export function PikachuAssistant() {
     recognition.start();
   }
 
+  function handleNewChat() {
+    if (synthesisSupported) {
+      window.speechSynthesis.cancel();
+    }
+    writeMessagesSnapshot(INITIAL_MESSAGES);
+    setInput("");
+    setPendingImage(null);
+    setVoiceStatus(null);
+    setPikachuState("jumping");
+  }
+
   function handleNavigate(route: string) {
     setPikachuState("celebrate");
     router.push(route);
@@ -772,6 +784,17 @@ export function PikachuAssistant() {
               </div>
 
               <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  aria-label="Start new chat"
+                  title="New Chat"
+                  onClick={handleNewChat}
+                  className="inline-flex h-8 items-center gap-1.5 border border-white/15 bg-[#111111] px-2.5 font-mono text-[9px] uppercase tracking-[0.15em] text-white/80 hover:border-white/30 hover:text-white"
+                >
+                  <SquarePen className="h-3 w-3" aria-hidden="true" />
+                  <span>New Chat</span>
+                </button>
+
                 {synthesisSupported ? (
                   <button
                     type="button"
