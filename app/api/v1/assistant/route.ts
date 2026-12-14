@@ -5,20 +5,33 @@ import { requireAuth } from "@/lib/auth/session";
 import { handleApiAuthError } from "@/lib/auth/project-access";
 import { redactSensitiveData } from "@/lib/ingest/redact";
 
-const assistantRequestSchema = z.object({
-  message: z.string().trim().min(1, "Message is required.").max(2000),
-  currentPath: z.string().trim().max(300).optional(),
-  history: z
-    .array(
-      z.object({
-        role: z.enum(["user", "assistant"]),
-        content: z.string().max(2000),
-      }),
-    )
-    .max(12)
-    .optional()
-    .default([]),
-});
+const assistantRequestSchema = z
+  .object({
+    message: z.string().trim().max(2000).optional().default(""),
+    currentPath: z.string().trim().max(300).optional(),
+    imageDataUrl: z
+      .string()
+      .max(4_500_000, "Screenshot is too large (max ~3 MB).")
+      .regex(
+        /^data:image\/(?:png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/i,
+        "Invalid image format. Upload a PNG, JPEG, WEBP, or GIF screenshot.",
+      )
+      .optional(),
+    history: z
+      .array(
+        z.object({
+          role: z.enum(["user", "assistant"]),
+          content: z.string().max(2000),
+        }),
+      )
+      .max(12)
+      .optional()
+      .default([]),
+  })
+  .refine(
+    (data) => data.message.length > 0 || Boolean(data.imageDataUrl),
+    { message: "Please enter a question or attach a screenshot." },
+  );
 
 const assistantOutputSchema = z.object({
   reply: z.string().min(1),
@@ -262,6 +275,7 @@ async function queryConfiguredLlm(
   currentPath: string | undefined,
   history: Array<{ role: "user" | "assistant"; content: string }>,
   snapshot: WorkspaceSnapshot,
+  imageDataUrl?: string,
 ): Promise<AssistantOutput | null> {
   const apiKey = process.env.LLM_API_KEY?.trim();
   const baseUrl = process.env.LLM_API_BASE_URL?.trim();
@@ -297,10 +311,13 @@ Available dashboard routes:
 - /dashboard/alerts (Slack/Discord/Webhook channels & alert rules)
 - /dashboard/team (Members, RBAC roles & invitations)
 - /dashboard/settings (Profile, password, plan usage & audit logs)
+- /dashboard/test-lab (Test Lab: live URL/API probes, GitHub/local repo scanner, code snippet analyzer)
+
+If the user attaches a screenshot, carefully inspect all visible UI elements, text, status codes, errors, logs, or code in the image and provide a clear, accurate explanation and next steps (up to 6 sentences).
 
 Return ONLY a valid JSON object:
 {
-  "reply": string (concise, actionable, <= 3 sentences),
+  "reply": string (concise, actionable; <= 3 sentences for text-only, or <= 6 sentences when analyzing a screenshot),
   "suggestedRoute": string | null (a valid /dashboard/* route above if relevant),
   "suggestedLabel": string | null (short button label like "Open Issues"),
   "mood": "jumping" | "celebrate"
@@ -318,6 +335,29 @@ Return ONLY a valid JSON object:
       ? "gemini-flash-lite-latest"
       : undefined);
 
+  const effectiveQuestion =
+    message.trim().length > 0
+      ? scrubSecrets(message)
+      : "Analyze this screenshot carefully: explain what is shown, highlight any errors/status/metrics or issues, and suggest concrete next steps.";
+
+  const userContent:
+    | string
+    | Array<
+        | { type: "text"; text: string }
+        | { type: "image_url"; image_url: { url: string } }
+      > = imageDataUrl
+    ? [
+        {
+          type: "text",
+          text: `Current route: ${currentPath ?? "/dashboard"}\nQuestion: ${effectiveQuestion}`,
+        },
+        {
+          type: "image_url",
+          image_url: { url: imageDataUrl },
+        },
+      ]
+    : `Current route: ${currentPath ?? "/dashboard"}\nQuestion: ${effectiveQuestion}`;
+
   const callModel = async (targetModel: string) =>
     fetch(`${normalizedBaseUrl}/chat/completions`, {
       method: "POST",
@@ -334,11 +374,11 @@ Return ONLY a valid JSON object:
           ...sanitizedHistory,
           {
             role: "user",
-            content: `Current route: ${currentPath ?? "/dashboard"}\nQuestion: ${scrubSecrets(message)}`,
+            content: userContent,
           },
         ],
       }),
-      signal: AbortSignal.timeout(12000),
+      signal: AbortSignal.timeout(imageDataUrl ? 25000 : 12000),
     });
 
   let response = await callModel(model);
@@ -392,7 +432,7 @@ export async function POST(request: Request): Promise<NextResponse> {
       );
     }
 
-    const { message, currentPath, history } = parsed.data;
+    const { message, currentPath, imageDataUrl, history } = parsed.data;
     const orgIds = session.organizations.map((org) => org.organizationId);
     const primaryOrgName =
       session.organizations[0]?.name ?? "Personal Workspace";
@@ -403,9 +443,15 @@ export async function POST(request: Request): Promise<NextResponse> {
       currentPath,
       history,
       snapshot,
+      imageDataUrl,
     );
     const result =
-      llmAnswer ?? buildFallbackAnswer(message, currentPath, snapshot);
+      llmAnswer ??
+      buildFallbackAnswer(
+        message || (imageDataUrl ? "screenshot" : ""),
+        currentPath,
+        snapshot,
+      );
 
     return NextResponse.json(result, { status: 200 });
   } catch (error: unknown) {

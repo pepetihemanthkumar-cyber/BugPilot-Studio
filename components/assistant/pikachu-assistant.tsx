@@ -5,6 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   ArrowUpRight,
+  ImagePlus,
   Loader2,
   Mic,
   MicOff,
@@ -22,6 +23,7 @@ interface ChatMessage {
   id: string;
   role: "user" | "assistant";
   content: string;
+  imageDataUrl?: string | null;
   suggestedRoute?: string | null;
   suggestedLabel?: string | null;
 }
@@ -178,7 +180,14 @@ function writeMessagesSnapshot(nextMessages: ChatMessage[]): void {
   if (typeof window === "undefined") return;
   try {
     const trimmed = nextMessages.slice(-20);
-    const serialized = JSON.stringify(trimmed);
+    const storageSafe = trimmed.map((msg) => ({
+      id: msg.id,
+      role: msg.role,
+      content: msg.content,
+      suggestedRoute: msg.suggestedRoute,
+      suggestedLabel: msg.suggestedLabel,
+    }));
+    const serialized = JSON.stringify(storageSafe);
     cachedRawMessages = serialized;
     cachedParsedMessages = trimmed;
     window.localStorage.setItem(MESSAGES_STORAGE_KEY, serialized);
@@ -186,6 +195,47 @@ function writeMessagesSnapshot(nextMessages: ChatMessage[]): void {
   } catch {
     // Ignore storage errors
   }
+}
+
+async function compressImageFile(file: File): Promise<string> {
+  const dataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === "string") {
+        resolve(reader.result);
+      } else {
+        reject(new Error("Unable to read image file."));
+      }
+    };
+    reader.onerror = () => reject(new Error("Unable to read image file."));
+    reader.readAsDataURL(file);
+  });
+
+  if (dataUrl.length <= 900_000) {
+    return dataUrl;
+  }
+
+  return new Promise<string>((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      const maxDim = 1280;
+      const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+      const width = Math.max(1, Math.round(img.width * scale));
+      const height = Math.max(1, Math.round(img.height * scale));
+      const canvas = document.createElement("canvas");
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) {
+        resolve(dataUrl);
+        return;
+      }
+      ctx.drawImage(img, 0, 0, width, height);
+      resolve(canvas.toDataURL("image/jpeg", 0.85));
+    };
+    img.onerror = () => resolve(dataUrl);
+    img.src = dataUrl;
+  });
 }
 
 function getSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
@@ -312,12 +362,17 @@ export function PikachuAssistant() {
   const [dragPos, setDragPos] = useState<LauncherPosition | null>(null);
   const [pikachuState, setPikachuState] = useState<PikachuState>("sitting");
   const [input, setInput] = useState("");
+  const [pendingImage, setPendingImage] = useState<{
+    name: string;
+    dataUrl: string;
+  } | null>(null);
   const [sending, setSending] = useState(false);
   const [voiceEnabled, setVoiceEnabled] = useState(false);
   const [listening, setListening] = useState(false);
   const [voiceStatus, setVoiceStatus] = useState<string | null>(null);
 
   const recognitionRef = useRef<SpeechRecognitionInstanceLike | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const voicesRef = useRef<SpeechSynthesisVoice[]>([]);
   const launcherRef = useRef<HTMLButtonElement | null>(null);
@@ -463,19 +518,64 @@ export function PikachuAssistant() {
     }
   }
 
+  async function attachImageFile(file: File) {
+    if (!file.type.startsWith("image/")) {
+      setVoiceStatus("Please select an image screenshot.");
+      return;
+    }
+    try {
+      const compressed = await compressImageFile(file);
+      setPendingImage({
+        name: file.name || "screenshot.png",
+        dataUrl: compressed,
+      });
+      setPikachuState("jumping");
+      setVoiceStatus(null);
+    } catch {
+      setVoiceStatus("Could not load screenshot.");
+    }
+  }
+
+  function handleFileChange(event: React.ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (file) {
+      void attachImageFile(file);
+    }
+  }
+
+  function handleInputPaste(event: React.ClipboardEvent<HTMLInputElement>) {
+    const items = event.clipboardData?.items;
+    if (!items) return;
+    for (let i = 0; i < items.length; i += 1) {
+      const item = items[i];
+      if (item && item.type.startsWith("image/")) {
+        const file = item.getAsFile();
+        if (file) {
+          event.preventDefault();
+          void attachImageFile(file);
+          return;
+        }
+      }
+    }
+  }
+
   async function sendQuestion(rawText: string) {
     const trimmed = rawText.trim();
-    if (!trimmed || sending) return;
+    const attached = pendingImage;
+    if ((!trimmed && !attached) || sending) return;
 
     const userMsg: ChatMessage = {
       id: nextMessageId("user"),
       role: "user",
-      content: trimmed,
+      content: trimmed || "Analyze this screenshot.",
+      ...(attached ? { imageDataUrl: attached.dataUrl } : {}),
     };
 
     const nextMessages = [...messages, userMsg];
     writeMessagesSnapshot(nextMessages);
     setInput("");
+    setPendingImage(null);
     setSending(true);
     setPikachuState("thinking");
 
@@ -486,6 +586,7 @@ export function PikachuAssistant() {
         body: JSON.stringify({
           message: trimmed,
           currentPath: pathname,
+          ...(attached ? { imageDataUrl: attached.dataUrl } : {}),
           history: nextMessages.slice(-6).map((m) => ({
             role: m.role,
             content: m.content,
@@ -718,7 +819,15 @@ export function PikachuAssistant() {
                         : "border-white/10 bg-[#0A0A0A] text-white/90"
                     }`}
                   >
-                    {msg.content}
+                    {msg.imageDataUrl ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={msg.imageDataUrl}
+                        alt="Uploaded screenshot"
+                        className="mb-2 max-h-40 w-auto border border-white/15 object-contain"
+                      />
+                    ) : null}
+                    <p className="whitespace-pre-wrap">{msg.content}</p>
                   </div>
 
                   {msg.suggestedRoute ? (
@@ -759,6 +868,30 @@ export function PikachuAssistant() {
               ))}
             </div>
 
+            {pendingImage ? (
+              <div className="flex items-center justify-between gap-2 border-t border-white/15 bg-[#0D0D0D] px-4 py-2">
+                <div className="flex min-w-0 items-center gap-2.5">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={pendingImage.dataUrl}
+                    alt="Screenshot preview"
+                    className="h-10 w-14 shrink-0 border border-white/20 object-cover"
+                  />
+                  <span className="truncate font-mono text-[10px] text-white/80">
+                    {pendingImage.name}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  aria-label="Remove screenshot"
+                  onClick={() => setPendingImage(null)}
+                  className="flex h-6 w-6 shrink-0 items-center justify-center border border-white/15 text-white/70 hover:border-white/30 hover:text-white"
+                >
+                  <X className="h-3 w-3" aria-hidden="true" />
+                </button>
+              </div>
+            ) : null}
+
             <form
               onSubmit={(event) => {
                 event.preventDefault();
@@ -766,6 +899,28 @@ export function PikachuAssistant() {
               }}
               className="flex items-center gap-2 border-t border-white/15 bg-[#0A0A0A] p-3"
             >
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/png,image/jpeg,image/webp,image/gif"
+                onChange={handleFileChange}
+                className="sr-only"
+              />
+
+              <button
+                type="button"
+                aria-label="Upload screenshot"
+                title="Upload or paste screenshot"
+                onClick={() => fileInputRef.current?.click()}
+                className={`flex h-9 w-9 shrink-0 items-center justify-center border ${
+                  pendingImage
+                    ? "border-white bg-white text-black"
+                    : "border-white/15 bg-[#111111] text-white/75 hover:border-white/30 hover:text-white"
+                }`}
+              >
+                <ImagePlus className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+
               <button
                 type="button"
                 aria-label={listening ? "Stop listening" : "Voice input"}
@@ -792,13 +947,18 @@ export function PikachuAssistant() {
                 type="text"
                 value={input}
                 onChange={(event) => setInput(event.target.value)}
-                placeholder="Ask Pikachu anything..."
+                onPaste={handleInputPaste}
+                placeholder={
+                  pendingImage
+                    ? "Ask about this screenshot (or press Send)..."
+                    : "Ask Pikachu or paste a screenshot..."
+                }
                 className="flex-1 border border-white/15 bg-[#111111] px-3 py-2 text-xs text-white placeholder:text-white/35 focus:border-white/35 focus:outline-none"
               />
 
               <button
                 type="submit"
-                disabled={sending || !input.trim()}
+                disabled={sending || (!input.trim() && !pendingImage)}
                 aria-label="Send message"
                 className="silver-button flex h-9 w-9 shrink-0 items-center justify-center disabled:opacity-50"
               >
