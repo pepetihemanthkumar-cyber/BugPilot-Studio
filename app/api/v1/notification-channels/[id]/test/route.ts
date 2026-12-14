@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { requireOrgAccess } from "@/lib/auth/session";
 import { handleApiAuthError } from "@/lib/auth/project-access";
 import { decryptSecret } from "@/lib/security/crypto";
+import { recordAuditLog } from "@/lib/security/audit";
 
 interface RouteContext {
   params: Promise<{ id: string }>;
@@ -33,7 +34,7 @@ export async function POST(
       );
     }
 
-    await requireOrgAccess(channel.organizationId, [
+    const access = await requireOrgAccess(channel.organizationId, [
       "OWNER",
       "ADMIN",
       "DEVELOPER",
@@ -63,6 +64,20 @@ export async function POST(
         signal: AbortSignal.timeout(5000),
       });
 
+      await recordAuditLog({
+        organizationId: channel.organizationId,
+        actorId: access.session.user.id,
+        action: "notification_channel.tested",
+        targetType: "NotificationChannel",
+        targetId: channel.id,
+        metadata: {
+          channelName: channel.name,
+          channelType: channel.type,
+          ok: response.ok,
+          statusCode: response.status,
+        },
+      });
+
       return NextResponse.json(
         {
           ok: response.ok,
@@ -72,14 +87,29 @@ export async function POST(
         { status: 200 },
       );
     } catch (fetchError: unknown) {
+      const errMessage =
+        fetchError instanceof Error
+          ? fetchError.message
+          : "Webhook request failed.";
+
+      await recordAuditLog({
+        organizationId: channel.organizationId,
+        actorId: access.session.user.id,
+        action: "notification_channel.test_failed",
+        targetType: "NotificationChannel",
+        targetId: channel.id,
+        metadata: {
+          channelName: channel.name,
+          channelType: channel.type,
+          error: errMessage,
+        },
+      });
+
       return NextResponse.json(
         {
           ok: false,
           statusCode: 0,
-          error:
-            fetchError instanceof Error
-              ? fetchError.message
-              : "Webhook request failed.",
+          error: errMessage,
         },
         { status: 502 },
       );
