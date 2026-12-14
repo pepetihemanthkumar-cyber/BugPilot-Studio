@@ -3,8 +3,10 @@
 import { useState } from "react";
 import Link from "next/link";
 import {
+  Check,
   CheckCircle2,
   Code2,
+  Copy,
   FolderGit2,
   GitBranch,
   Globe,
@@ -93,6 +95,7 @@ export function TestLabClient({
   const [requestBody, setRequestBody] = useState("");
   const [recordIssueOnFailure, setRecordIssueOnFailure] = useState(true);
   const [httpResult, setHttpResult] = useState<HttpProbeResult | null>(null);
+  const [copiedOutput, setCopiedOutput] = useState(false);
 
   // Repo Scanner state
   const [repoTarget, setRepoTarget] = useState("");
@@ -116,11 +119,24 @@ export function TestLabClient({
     Record<string, { ok: boolean; message: string }>
   >({});
 
+  async function handleCopyResponseBody() {
+    const text = httpResult?.bodyPreview ?? "";
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedOutput(true);
+      setTimeout(() => setCopiedOutput(false), 2000);
+    } catch {
+      // Clipboard API unavailable
+    }
+  }
+
   async function handleRunHttpProbe(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setRunning(true);
     setError(null);
     setHttpResult(null);
+    setCopiedOutput(false);
 
     try {
       const response = await fetch("/api/v1/test-lab", {
@@ -511,9 +527,29 @@ export function TestLabClient({
               ) : null}
 
               <div>
-                <p className="mb-2 font-mono text-[10px] uppercase tracking-[0.2em] text-white/55">
-                  Response Body Output
-                </p>
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-white/55">
+                    Response Body Output
+                  </p>
+                  <button
+                    type="button"
+                    onClick={handleCopyResponseBody}
+                    disabled={!httpResult.bodyPreview}
+                    className="inline-flex items-center gap-1.5 border border-[var(--border-subtle)] bg-white/[0.02] px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.15em] text-white transition-colors hover:border-white/30 hover:bg-white/[0.06] disabled:opacity-40"
+                  >
+                    {copiedOutput ? (
+                      <>
+                        <Check className="h-3 w-3" aria-hidden="true" />
+                        <span>Copied</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-3 w-3" aria-hidden="true" />
+                        <span>Copy Output</span>
+                      </>
+                    )}
+                  </button>
+                </div>
                 <pre className="max-h-96 overflow-auto border border-[var(--border-subtle)] bg-black/70 p-4 font-mono text-xs text-white/85">
                   {httpResult.bodyPreview || "(empty response body)"}
                 </pre>
