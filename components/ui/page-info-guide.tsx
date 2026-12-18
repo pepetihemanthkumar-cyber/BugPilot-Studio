@@ -30,7 +30,7 @@ interface PageInfoGuideProps {
 }
 
 function StepIcon({ icon }: { icon: PageGuideIconKey }) {
-  const cls = "h-3.5 w-3.5 text-red-400";
+  const cls = "h-4 w-4 text-white";
   switch (icon) {
     case "terminal":
       return <Terminal className={cls} aria-hidden="true" />;
@@ -195,19 +195,19 @@ function PageInfoGuidePanel({
         <div
           role="dialog"
           aria-label={guide.title}
-          className="fixed right-4 top-16 z-50 w-[calc(100vw-2rem)] max-w-md max-h-[82vh] overflow-y-auto border border-red-500/35 bg-[#0a0a0d]/95 p-5 text-left text-white shadow-[0_20px_60px_rgba(0,0,0,0.85),0_0_30px_rgba(239,68,68,0.18)] backdrop-blur-xl sm:right-6"
+          className="fixed right-4 top-16 z-50 w-[calc(100vw-2rem)] max-w-md max-h-[82vh] overflow-y-auto border border-white/30 bg-black p-5 text-left text-white shadow-[0_24px_64px_rgba(0,0,0,0.98)] sm:right-6"
         >
-          <div className="flex items-start justify-between gap-3 border-b border-white/10 pb-3">
+          <div className="flex items-start justify-between gap-3 border-b border-white/20 pb-3.5">
             <div>
               <div className="flex items-center gap-2">
-                <span className="border border-red-500/40 bg-red-500/15 px-2 py-0.5 font-mono text-[10px] uppercase tracking-[0.22em] text-red-300">
+                <span className="border border-white/35 bg-black px-2 py-0.5 font-mono text-[10px] uppercase tracking-[0.22em] text-white">
                   {guide.badge}
                 </span>
-                <span className="font-mono text-[10px] text-white/40">
+                <span className="font-mono text-[11px] text-white/80">
                   {guide.routeKey}
                 </span>
               </div>
-              <h2 className="mt-2 text-base font-semibold tracking-tight text-white">
+              <h2 className="mt-2 text-lg font-semibold tracking-tight text-white">
                 {guide.title}
               </h2>
             </div>
@@ -216,39 +216,44 @@ function PageInfoGuidePanel({
               type="button"
               aria-label="Close page guide"
               onClick={() => setOpen(false)}
-              className="flex h-7 w-7 shrink-0 items-center justify-center border border-white/15 bg-white/[0.04] text-white/70 transition-colors hover:border-white/35 hover:text-white"
+              className="flex h-8 w-8 shrink-0 items-center justify-center border border-white/30 bg-black text-white transition-colors hover:border-white hover:bg-white/10"
             >
-              <X className="h-3.5 w-3.5" aria-hidden="true" />
+              <X className="h-4 w-4" aria-hidden="true" />
             </button>
           </div>
 
-          <p className="mt-3 text-xs leading-relaxed text-[var(--text-silver)]">
-            {guide.summary}
-          </p>
+          <div className="mt-3.5 border border-white/20 bg-black p-3.5">
+            <p className="font-mono text-[10px] uppercase tracking-[0.24em] text-white">
+              What This Page Does
+            </p>
+            <p className="mt-1.5 text-sm leading-relaxed text-white">
+              {guide.summary}
+            </p>
+          </div>
 
           <div className="mt-4">
-            <p className="font-mono text-[10px] uppercase tracking-[0.24em] text-red-300/90">
+            <p className="font-mono text-[11px] font-semibold uppercase tracking-[0.22em] text-white">
               How To Use This Page (Step by Step)
             </p>
             <ol className="mt-2.5 space-y-2.5">
               {guide.steps.map((step) => (
                 <li
                   key={step.step}
-                  className="border border-white/10 bg-white/[0.03] p-3"
+                  className="border border-white/25 bg-black p-3.5"
                 >
                   <div className="flex items-center gap-2">
-                    <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-red-500/45 bg-red-500/15 font-mono text-[10px] font-semibold text-red-300">
+                    <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-white/60 bg-black font-mono text-xs font-semibold text-white">
                       {step.step}
                     </span>
                     <StepIcon icon={step.icon} />
-                    <span className="text-xs font-medium text-white">
-                      {step.title}
+                    <span className="text-sm font-semibold text-white">
+                      Step {step.step}: {step.title}
                     </span>
                   </div>
-                  <p className="mt-1.5 text-[11px] leading-relaxed text-white/75">
+                  <p className="mt-2 text-xs leading-relaxed text-white">
                     {step.action}
                   </p>
-                  <p className="mt-1 font-mono text-[10px] text-emerald-300/90">
+                  <p className="mt-1.5 border-t border-white/15 pt-1.5 font-mono text-[11px] text-white">
                     Result: {step.outcome}
                   </p>
                 </li>
@@ -257,14 +262,14 @@ function PageInfoGuidePanel({
           </div>
 
           <div className="mt-4">
-            <p className="font-mono text-[10px] uppercase tracking-[0.24em] text-white/50">
+            <p className="font-mono text-[10px] uppercase tracking-[0.24em] text-white">
               Best Used For
             </p>
             <div className="mt-1.5 flex flex-wrap gap-1.5">
               {guide.useCases.map((tag) => (
                 <span
                   key={tag}
-                  className="border border-white/15 bg-white/[0.04] px-2 py-0.5 font-mono text-[10px] text-white/80"
+                  className="border border-white/30 bg-black px-2.5 py-1 font-mono text-[11px] text-white"
                 >
                   {tag}
                 </span>
@@ -272,27 +277,27 @@ function PageInfoGuidePanel({
             </div>
           </div>
 
-          <div className="mt-4 border border-amber-500/25 bg-amber-500/10 p-3">
-            <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-amber-300">
+          <div className="mt-4 border border-white/30 bg-black p-3.5">
+            <p className="font-mono text-[10px] font-semibold uppercase tracking-[0.22em] text-white">
               Pro Tip
             </p>
-            <p className="mt-1 text-[11px] leading-relaxed text-amber-100/85">
+            <p className="mt-1 text-xs leading-relaxed text-white">
               {guide.proTip}
             </p>
           </div>
 
-          <div className="mt-4 flex items-center justify-between gap-2 border-t border-white/10 pt-3">
+          <div className="mt-4 flex items-center justify-between gap-2 border-t border-white/20 pt-3.5">
             {acknowledged ? (
               <button
                 type="button"
                 onClick={handleResetAck}
-                className="inline-flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.18em] text-white/55 hover:text-white"
+                className="inline-flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.18em] text-white hover:underline"
               >
                 <RotateCcw className="h-3 w-3" aria-hidden="true" />
                 <span>Reset badge</span>
               </button>
             ) : (
-              <span className="font-mono text-[10px] text-white/45">
+              <span className="font-mono text-[11px] text-white">
                 Press Esc or click outside to close
               </span>
             )}
@@ -300,9 +305,9 @@ function PageInfoGuidePanel({
             <button
               type="button"
               onClick={handleAcknowledge}
-              className="inline-flex items-center gap-1.5 border border-red-500/50 bg-red-500/20 px-3 py-1.5 font-mono text-[10px] uppercase tracking-[0.2em] text-red-100 transition-colors hover:bg-red-500/35"
+              className="inline-flex items-center gap-1.5 border border-white/60 bg-black px-3.5 py-1.5 font-mono text-[11px] uppercase tracking-[0.2em] text-white transition-colors hover:bg-white hover:text-black"
             >
-              <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+              <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
               <span>{acknowledged ? "Got it ✓" : "Got it"}</span>
             </button>
           </div>
