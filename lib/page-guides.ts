@@ -1,3 +1,11 @@
+import { z } from "zod";
+import { redactSensitiveData } from "@/lib/ingest/redact";
+
+function redactText(value: string): string {
+  const redacted = redactSensitiveData({ value }).value;
+  return typeof redacted === "string" ? redacted : value;
+}
+
 export type PageGuideIconKey =
   | "compass"
   | "terminal"
@@ -14,6 +22,42 @@ export type PageGuideIconKey =
   | "flask"
   | "globe"
   | "scroll";
+
+export type SimulationZone =
+  | "sidebar"
+  | "topbar"
+  | "form"
+  | "select"
+  | "button"
+  | "list"
+  | "output"
+  | "pikachu";
+
+export type SimulationAction =
+  | "move"
+  | "click"
+  | "type"
+  | "select"
+  | "scroll"
+  | "navigate";
+
+export interface SimulationScene {
+  id: string;
+  zone: SimulationZone;
+  targetLabel: string;
+  action: SimulationAction;
+  inputText?: string;
+  optionText?: string;
+  caption: string;
+  resultBadge?: string;
+  durationMs: number;
+}
+
+export interface WalkthroughScript {
+  route: string;
+  title: string;
+  scenes: SimulationScene[];
+}
 
 export interface StepDemoFrame {
   screenTitle: string;
@@ -46,11 +90,225 @@ export interface PageGuide {
   steps: PageGuideStep[];
   useCases: string[];
   proTip: string;
+  simulation?: WalkthroughScript;
 }
 
-export interface ResolvedPageGuide extends Omit<PageGuide, "steps"> {
+export interface ResolvedPageGuide extends Omit<PageGuide, "steps" | "simulation"> {
   problemSolved: string;
   steps: ResolvedPageGuideStep[];
+  simulation: WalkthroughScript;
+}
+
+const simulationZoneSchema = z.enum([
+  "sidebar",
+  "topbar",
+  "form",
+  "select",
+  "button",
+  "list",
+  "output",
+  "pikachu",
+]);
+
+const simulationActionSchema = z.enum([
+  "move",
+  "click",
+  "type",
+  "select",
+  "scroll",
+  "navigate",
+]);
+
+const simulationSceneSchema = z.object({
+  id: z.string().trim().min(1).max(64),
+  zone: simulationZoneSchema,
+  targetLabel: z.string().trim().min(1).max(120),
+  action: simulationActionSchema,
+  inputText: z.string().trim().max(240).optional(),
+  optionText: z.string().trim().max(120).optional(),
+  caption: z.string().trim().min(1).max(320),
+  resultBadge: z.string().trim().max(80).optional(),
+  durationMs: z.number().int().min(800).max(15000).default(2600),
+});
+
+export const walkthroughScriptSchema = z.object({
+  route: z.string().trim().min(1).max(120),
+  title: z.string().trim().min(1).max(120),
+  scenes: z.array(simulationSceneSchema).min(1).max(12),
+});
+
+function sanitizeScene(scene: SimulationScene): SimulationScene {
+  return {
+    ...scene,
+    targetLabel: redactText(scene.targetLabel),
+    inputText: scene.inputText ? redactText(scene.inputText) : undefined,
+    optionText: scene.optionText ? redactText(scene.optionText) : undefined,
+    caption: redactText(scene.caption),
+    resultBadge: scene.resultBadge ? redactText(scene.resultBadge) : undefined,
+  };
+}
+
+function parsePlainTextLine(line: string, index: number): SimulationScene | null {
+  const trimmed = line.trim();
+  if (!trimmed || trimmed.startsWith("#")) return null;
+
+  // Format 1: STEP 1 | zone | Target Label | Caption | optional input/option
+  if (trimmed.includes("|")) {
+    const parts = trimmed.split("|").map((part) => part.trim());
+    if (parts.length < 3) return null;
+
+    const hasStepPrefix = /^step\s*\d+/i.test(parts[0] ?? "");
+    const zoneRaw = (hasStepPrefix ? parts[1] : parts[0])?.toLowerCase() ?? "form";
+    const zone = simulationZoneSchema.safeParse(zoneRaw).success
+      ? (zoneRaw as SimulationZone)
+      : "form";
+    const targetLabel = (hasStepPrefix ? parts[2] : parts[1]) || "Target Control";
+    const caption = (hasStepPrefix ? parts[3] : parts[2]) || `Interact with ${targetLabel}`;
+    const extra = (hasStepPrefix ? parts[4] : parts[3]) || undefined;
+
+    const action: SimulationAction =
+      zone === "select"
+        ? "select"
+        : zone === "button" || zone === "sidebar"
+          ? "click"
+          : zone === "list" || zone === "output"
+            ? "scroll"
+            : extra
+              ? "type"
+              : "click";
+
+    return sanitizeScene({
+      id: `dsl-${index + 1}`,
+      zone,
+      targetLabel,
+      action,
+      inputText: action === "type" ? extra : undefined,
+      optionText: action === "select" ? extra : undefined,
+      caption,
+      durationMs: 2600,
+    });
+  }
+
+  // Format 2: TYPE text -> CLICK button
+  const arrowParts = trimmed.split("->").map((p) => p.trim());
+  if (arrowParts.length >= 1) {
+    const first = arrowParts[0] ?? "";
+    const typeMatch = /^type\s+(.+)$/i.exec(first);
+    if (typeMatch) {
+      const typed = typeMatch[1]?.trim() ?? "sample@company.com";
+      const second = arrowParts[1] ?? "";
+      const clickMatch = /^click\s+(.+)$/i.exec(second);
+      return sanitizeScene({
+        id: `dsl-${index + 1}`,
+        zone: clickMatch ? "button" : "form",
+        targetLabel: clickMatch ? clickMatch[1]!.trim() : "Input Field",
+        action: "type",
+        inputText: typed,
+        caption: clickMatch
+          ? `Type "${typed}" and click ${clickMatch[1]!.trim()}.`
+          : `Type "${typed}" into the field.`,
+        durationMs: 2800,
+      });
+    }
+
+    const clickMatch = /^click\s+(.+)$/i.exec(first);
+    if (clickMatch) {
+      const label = clickMatch[1]?.trim() ?? "Action";
+      return sanitizeScene({
+        id: `dsl-${index + 1}`,
+        zone: "button",
+        targetLabel: label,
+        action: "click",
+        caption: `Click ${label}.`,
+        durationMs: 2400,
+      });
+    }
+  }
+
+  return sanitizeScene({
+    id: `dsl-${index + 1}`,
+    zone: "form",
+    targetLabel: trimmed.slice(0, 40),
+    action: "move",
+    caption: trimmed,
+    durationMs: 2400,
+  });
+}
+
+export function parseWalkthroughScript(
+  rawInput: string,
+  fallbackRoute = "/dashboard",
+): { ok: true; script: WalkthroughScript } | { ok: false; error: string } {
+  const trimmed = rawInput.trim();
+  if (!trimmed) {
+    return { ok: false, error: "Paste a JSON walkthrough or plain-text DSL script first." };
+  }
+
+  if (trimmed.length > 16000) {
+    return { ok: false, error: "Script is too large (maximum 16,000 characters)." };
+  }
+
+  if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+    let parsedJson: unknown;
+    try {
+      parsedJson = JSON.parse(trimmed);
+    } catch {
+      return { ok: false, error: "Invalid JSON syntax. Check quotes, commas, and braces." };
+    }
+
+    const normalized = Array.isArray(parsedJson)
+      ? {
+          route: fallbackRoute,
+          title: "Custom Walkthrough",
+          scenes: parsedJson,
+        }
+      : parsedJson;
+
+    const validated = walkthroughScriptSchema.safeParse(normalized);
+    if (!validated.success) {
+      const firstIssue = validated.error.issues[0];
+      return {
+        ok: false,
+        error: `${firstIssue?.path.join(".") || "script"}: ${firstIssue?.message ?? "Invalid walkthrough schema."}`,
+      };
+    }
+
+    return {
+      ok: true,
+      script: {
+        route: redactText(validated.data.route),
+        title: redactText(validated.data.title),
+        scenes: validated.data.scenes.map(sanitizeScene),
+      },
+    };
+  }
+
+  const lines = trimmed.split(/\r?\n/);
+  const scenes: SimulationScene[] = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    const parsed = parsePlainTextLine(lines[i] ?? "", i);
+    if (parsed) {
+      scenes.push(parsed);
+    }
+    if (scenes.length >= 12) break;
+  }
+
+  if (scenes.length === 0) {
+    return {
+      ok: false,
+      error:
+        "No valid steps found. Try: STEP 1 | form | teammate@company.com | Enter teammate email | alex@company.com",
+    };
+  }
+
+  return {
+    ok: true,
+    script: {
+      route: fallbackRoute,
+      title: "Custom DSL Walkthrough",
+      scenes,
+    },
+  };
 }
 
 const DEFAULT_GUIDE: PageGuide = {
@@ -651,16 +909,16 @@ const PAGE_GUIDES: Record<string, PageGuide> = {
   },
   "/dashboard/team": {
     routeKey: "/dashboard/team",
-    title: "Team & Role Management",
+    title: "Team & Access.",
     badge: "RBAC & Access",
     summary:
-      "Invite teammates to your organization, manage role-based permissions (Owner, Admin, Developer, Viewer), and track pending invitations.",
+      "Invite teammates to your organization, assign least-privilege RBAC roles (Owner, Admin, Developer, Viewer), and manage active members.",
     steps: [
       {
         step: 1,
         icon: "users",
         title: "Invite a teammate",
-        action: "Enter their email, choose an RBAC role, and send an invitation.",
+        action: "Enter their email in teammate@company.com, pick DEVELOPER, and click + CREATE INVITE.",
         outcome: "Generates a unique /invitations/[token] onboarding link.",
       },
       {
@@ -674,7 +932,7 @@ const PAGE_GUIDES: Record<string, PageGuide> = {
         step: 3,
         icon: "compass",
         title: "Audit membership changes",
-        action: "Review active members and revoke access anytime.",
+        action: "Review active members in Organization Members. and update or remove access anytime.",
         outcome: "Keeps your organization boundary tight.",
       },
     ],
@@ -876,7 +1134,7 @@ const STEP_DEMOS_BY_ROUTE: Record<string, StepDemoFrame[]> = {
       screenTitle: "Test Lab • Mode",
       fieldLabel: "Selected Tab",
       typedText: "URL / API PROBE",
-      buttonText: "SELECT TAB",
+      buttonText: "URL / API PROBE",
       resultBadge: "PROBE READY",
       resultDetail: "Supports GET, POST, PUT, PATCH, DELETE",
     },
@@ -1185,28 +1443,28 @@ const STEP_DEMOS_BY_ROUTE: Record<string, StepDemoFrame[]> = {
   ],
   "/dashboard/team": [
     {
-      screenTitle: "Team • Invite",
-      fieldLabel: "Teammate Email",
-      typedText: "teammate@company.com (DEVELOPER)",
-      buttonText: "SEND INVITE",
+      screenTitle: "Team & Access.",
+      fieldLabel: "Invite Collaborator Email",
+      typedText: "alex@company.com",
+      buttonText: "+ CREATE INVITE",
       resultBadge: "INVITE LINK READY",
       resultDetail: "/invitations/[token] generated",
     },
     {
-      screenTitle: "Team • RBAC",
-      fieldLabel: "Member Role",
-      typedText: "OWNER / ADMIN / DEVELOPER / VIEWER",
-      buttonText: "UPDATE ROLE",
+      screenTitle: "Team & Access.",
+      fieldLabel: "Role Selector",
+      typedText: "DEVELOPER",
+      buttonText: "DEVELOPER",
       resultBadge: "RBAC ENFORCED",
       resultDetail: "Least-privilege API access applied",
     },
     {
-      screenTitle: "Team • Audit",
-      fieldLabel: "Active Members",
-      typedText: "2 Active · 0 Pending Invites",
-      buttonText: "REVIEW ACCESS",
+      screenTitle: "Team & Access.",
+      fieldLabel: "Organization Members.",
+      typedText: "Hemanth Kumar Pepeti (OWNER) · alex@company.com (DEVELOPER)",
+      buttonText: "Organization Members.",
       resultBadge: "ORG SECURED",
-      resultDetail: "Revoke or update access anytime",
+      resultDetail: "Manage roles or remove access anytime",
     },
   ],
   "/dashboard/settings": [
@@ -1237,6 +1495,200 @@ const STEP_DEMOS_BY_ROUTE: Record<string, StepDemoFrame[]> = {
   ],
 };
 
+const ROUTE_SIMULATIONS: Record<string, WalkthroughScript> = {
+  "/dashboard/team": {
+    route: "/dashboard/team",
+    title: "Team & Access. — Interactive Walkthrough",
+    scenes: [
+      {
+        id: "team-1",
+        zone: "sidebar",
+        targetLabel: "TEAM",
+        action: "click",
+        caption: "Step 1: Locate and click TEAM in the left navigation sidebar.",
+        resultBadge: "TEAM ACTIVE",
+        durationMs: 2400,
+      },
+      {
+        id: "team-2",
+        zone: "form",
+        targetLabel: "teammate@company.com",
+        action: "type",
+        inputText: "alex@company.com",
+        caption: "Step 2: Type your teammate's email into the Invite Collaborator input.",
+        resultBadge: "EMAIL ENTERED",
+        durationMs: 3000,
+      },
+      {
+        id: "team-3",
+        zone: "select",
+        targetLabel: "DEVELOPER",
+        action: "select",
+        optionText: "DEVELOPER",
+        caption: "Step 3: Choose DEVELOPER (or ADMIN / VIEWER) in the role dropdown.",
+        resultBadge: "ROLE: DEVELOPER",
+        durationMs: 2400,
+      },
+      {
+        id: "team-4",
+        zone: "button",
+        targetLabel: "+ CREATE INVITE",
+        action: "click",
+        caption: "Step 4: Click + CREATE INVITE to generate a secure /invitations/[token] link.",
+        resultBadge: "INVITE CREATED",
+        durationMs: 2800,
+      },
+      {
+        id: "team-5",
+        zone: "list",
+        targetLabel: "Organization Members.",
+        action: "scroll",
+        caption: "Step 5: Manage member roles or remove access inside Organization Members.",
+        resultBadge: "RBAC ENFORCED",
+        durationMs: 2800,
+      },
+    ],
+  },
+  "/dashboard/test-lab": {
+    route: "/dashboard/test-lab",
+    title: "Test Lab. — Universal Probe Walkthrough",
+    scenes: [
+      {
+        id: "tl-1",
+        zone: "sidebar",
+        targetLabel: "TEST LAB",
+        action: "click",
+        caption: "Step 1: Open TEST LAB from the left sidebar.",
+        resultBadge: "TEST LAB",
+        durationMs: 2200,
+      },
+      {
+        id: "tl-2",
+        zone: "form",
+        targetLabel: "https://httpbin.org/status/404",
+        action: "type",
+        inputText: "https://httpbin.org/status/404",
+        caption: "Step 2: Paste any live website URL, API endpoint, or GitHub repo URL.",
+        resultBadge: "URL READY",
+        durationMs: 3000,
+      },
+      {
+        id: "tl-3",
+        zone: "button",
+        targetLabel: "RUN PROBE",
+        action: "click",
+        caption: "Step 3: Click RUN PROBE to inspect live HTTP status, latency, and headers.",
+        resultBadge: "HTTP 404 • 182ms",
+        durationMs: 2600,
+      },
+      {
+        id: "tl-4",
+        zone: "output",
+        targetLabel: "Response Body Output",
+        action: "scroll",
+        caption: "Step 4: Copy formatted output or auto-record failing probes as Issues.",
+        resultBadge: "ISSUE RECORDED",
+        durationMs: 2600,
+      },
+    ],
+  },
+  "/dashboard/settings": {
+    route: "/dashboard/settings",
+    title: "Settings — Key Health Check Walkthrough",
+    scenes: [
+      {
+        id: "set-1",
+        zone: "sidebar",
+        targetLabel: "SETTINGS",
+        action: "click",
+        caption: "Step 1: Open SETTINGS from the sidebar.",
+        resultBadge: "SETTINGS",
+        durationMs: 2200,
+      },
+      {
+        id: "set-2",
+        zone: "select",
+        targetLabel: "llm",
+        action: "select",
+        optionText: "llm",
+        caption: "Step 2: Choose key type (sdk, llm, or github) in Key Health Check.",
+        resultBadge: "TYPE: LLM",
+        durationMs: 2400,
+      },
+      {
+        id: "set-3",
+        zone: "form",
+        targetLabel: "API Key",
+        action: "type",
+        inputText: "AIzaSy**************",
+        caption: "Step 3: Paste your API key (never stored raw; automatically masked).",
+        resultBadge: "MASKED INPUT",
+        durationMs: 2800,
+      },
+      {
+        id: "set-4",
+        zone: "button",
+        targetLabel: "DIAGNOSE KEY",
+        action: "click",
+        caption: "Step 4: Click DIAGNOSE KEY to check format, auth, quota, and latency.",
+        resultBadge: "VALID • 145ms",
+        durationMs: 2800,
+      },
+    ],
+  },
+};
+
+function buildDefaultSimulation(guide: PageGuide, demos: StepDemoFrame[]): WalkthroughScript {
+  const scenes: SimulationScene[] = [];
+  if (guide.routeKey.startsWith("/dashboard")) {
+    const navLabel =
+      guide.routeKey === "/dashboard"
+        ? "OVERVIEW"
+        : guide.routeKey.replace("/dashboard/", "").split("/")[0]?.replace(/-/g, " ").toUpperCase() || "OVERVIEW";
+    scenes.push({
+      id: `${guide.routeKey}-nav`,
+      zone: "sidebar",
+      targetLabel: navLabel,
+      action: "click",
+      caption: `Open ${navLabel} from the left navigation sidebar.`,
+      resultBadge: navLabel,
+      durationMs: 2000,
+    });
+  }
+
+  guide.steps.forEach((step, idx) => {
+    const demo = demos[idx];
+    const isInput = idx === 0 || (demo?.typedText.length ?? 0) > 0;
+    if (isInput && demo) {
+      scenes.push({
+        id: `${guide.routeKey}-step-${step.step}-type`,
+        zone: "form",
+        targetLabel: demo.fieldLabel,
+        action: "type",
+        inputText: demo.typedText,
+        caption: `${step.title}: ${step.action}`,
+        resultBadge: demo.resultBadge,
+        durationMs: 2800,
+      });
+    }
+    scenes.push({
+      id: `${guide.routeKey}-step-${step.step}-act`,
+      zone: idx === guide.steps.length - 1 ? "output" : "button",
+      targetLabel: demo?.buttonText ?? step.title,
+      action: idx === guide.steps.length - 1 ? "scroll" : "click",
+      caption: `Result: ${step.outcome}`,
+      resultBadge: demo?.resultBadge ?? "DONE",
+      durationMs: 2600,
+    });
+  });
+
+  return {
+    route: guide.routeKey,
+    title: `${guide.title} — Walkthrough`,
+    scenes: scenes.slice(0, 8),
+  };
+}
+
 export function getPageGuide(pathname: string): ResolvedPageGuide {
   const normalized = pathname.split("?")[0]?.replace(/\/+$/, "") || "/";
 
@@ -1265,9 +1717,15 @@ export function getPageGuide(pathname: string): ResolvedPageGuide {
       },
   }));
 
+  const simulation =
+    base.simulation ??
+    ROUTE_SIMULATIONS[base.routeKey] ??
+    buildDefaultSimulation(base, steps.map((s) => s.demo));
+
   return {
     ...base,
     steps,
+    simulation,
     problemSolved:
       base.problemSolved ??
       PROBLEM_SOLVED_BY_ROUTE[base.routeKey] ??
