@@ -2,6 +2,7 @@
 
 import { Menu } from "lucide-react";
 import type { OrgRole } from "@prisma/client";
+import { PageInfoGuide } from "@/components/ui/page-info-guide";
 
 interface TopBarProps {
   organizationName: string;
@@ -47,6 +48,7 @@ export function TopBar({
             {role}
           </span>
         ) : null}
+        <PageInfoGuide placement="inline" />
       </div>
     </header>
   );

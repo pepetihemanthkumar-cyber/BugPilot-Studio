@@ -1,6 +1,8 @@
+import { Suspense } from "react";
 import type { Metadata } from "next";
 import { DM_Serif_Display, Geist_Mono, Inter } from "next/font/google";
 import { LenisProvider } from "@/components/ui/lenis-provider";
+import { PageInfoGuide } from "@/components/ui/page-info-guide";
 import "./globals.css";
 
 const dmSerifDisplay = DM_Serif_Display({
@@ -37,6 +39,9 @@ export default function RootLayout({
     >
       <body className="min-h-screen bg-[var(--bg-obsidian)] font-sans text-[var(--text-white)] selection:bg-white/15 selection:text-white">
         <div className="obsidian-noise" aria-hidden="true" />
+        <Suspense fallback={null}>
+          <PageInfoGuide placement="floating" />
+        </Suspense>
         <LenisProvider>{children}</LenisProvider>
       </body>
     </html>
