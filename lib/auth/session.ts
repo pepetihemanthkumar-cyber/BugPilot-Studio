@@ -1,4 +1,5 @@
 import { createHmac, randomBytes } from "node:crypto";
+import { cache } from "react";
 import { cookies } from "next/headers";
 import type { OrgRole } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
@@ -138,71 +139,75 @@ export async function deleteCurrentSession(): Promise<void> {
 /**
  * Reads the HTTP-only session cookie, validates it against PostgreSQL,
  * and returns the typed user + organization memberships or null.
+ * Memoized per server request with React `cache()` to avoid duplicate DB lookups
+ * across nested layouts and pages.
  */
-export async function getCurrentSession(): Promise<AuthenticatedSession | null> {
-  const { cookieName } = getSessionConfig();
-  const cookieStore = await cookies();
-  const token = cookieStore.get(cookieName)?.value;
+export const getCurrentSession = cache(
+  async (): Promise<AuthenticatedSession | null> => {
+    const { cookieName } = getSessionConfig();
+    const cookieStore = await cookies();
+    const token = cookieStore.get(cookieName)?.value;
 
-  if (!token) {
-    return null;
-  }
+    if (!token) {
+      return null;
+    }
 
-  const tokenHash = hashSessionToken(token);
-  const session = await prisma.session.findUnique({
-    where: { tokenHash },
-    include: {
-      user: {
-        select: {
-          id: true,
-          email: true,
-          name: true,
-          avatarUrl: true,
-          memberships: {
-            select: {
-              role: true,
-              organization: {
-                select: {
-                  id: true,
-                  name: true,
-                  slug: true,
-                  planId: true,
+    const tokenHash = hashSessionToken(token);
+    const session = await prisma.session.findUnique({
+      where: { tokenHash },
+      include: {
+        user: {
+          select: {
+            id: true,
+            email: true,
+            name: true,
+            avatarUrl: true,
+            memberships: {
+              select: {
+                role: true,
+                organization: {
+                  select: {
+                    id: true,
+                    name: true,
+                    slug: true,
+                    planId: true,
+                  },
                 },
               },
             },
           },
         },
       },
-    },
-  });
+    });
 
-  if (!session) {
-    return null;
-  }
+    if (!session) {
+      return null;
+    }
 
-  if (session.expiresAt <= new Date()) {
-    await prisma.session.deleteMany({ where: { id: session.id } });
-    return null;
-  }
+    if (session.expiresAt <= new Date()) {
+      await prisma.session.deleteMany({ where: { id: session.id } });
+      return null;
+    }
 
-  return {
-    sessionId: session.id,
-    expiresAt: session.expiresAt,
-    user: {
-      id: session.user.id,
-      email: session.user.email,
-      name: session.user.name,
-      avatarUrl: session.user.avatarUrl,
-    },
-    organizations: session.user.memberships.map((membership) => ({
-      organizationId: membership.organization.id,
-      name: membership.organization.name,
-      slug: membership.organization.slug,
-      planId: membership.organization.planId,
-      role: membership.role,
-    })),
-  };
-}
+    return {
+      sessionId: session.id,
+      expiresAt: session.expiresAt,
+      user: {
+        id: session.user.id,
+        email: session.user.email,
+        name: session.user.name,
+        avatarUrl: session.user.avatarUrl,
+      },
+      organizations: session.user.memberships.map((membership) => ({
+        organizationId: membership.organization.id,
+        name: membership.organization.name,
+        slug: membership.organization.slug,
+        planId: membership.organization.planId,
+        role: membership.role,
+      })),
+    };
+  },
+);
 
 /**
  * Requires an authenticated session or throws a structured 401 AuthError.
