@@ -56,6 +56,40 @@ const SIDEBAR_LABELS = [
 
 const SPEED_OPTIONS = [0.75, 1, 1.5, 2] as const;
 
+function pickPreferredNarratorVoice(
+  voices: SpeechSynthesisVoice[],
+  selectedVoiceUri?: string,
+): SpeechSynthesisVoice | null {
+  if (voices.length === 0) return null;
+
+  if (selectedVoiceUri) {
+    const exact = voices.find((v) => v.voiceURI === selectedVoiceUri);
+    if (exact) return exact;
+  }
+
+  const preferredPatterns = [
+    /proplus[-_\s]?davidwalker/i,
+    /davidwalker/i,
+    /\bdavid\b/i,
+    /\bwalker\b/i,
+    /daniel/i,
+    /samantha/i,
+  ];
+
+  for (const pattern of preferredPatterns) {
+    const match = voices.find(
+      (v) => pattern.test(v.name) || pattern.test(v.voiceURI),
+    );
+    if (match) return match;
+  }
+
+  return (
+    voices.find((v) => /^en(-|_|$)/i.test(v.lang)) ??
+    voices[0] ??
+    null
+  );
+}
+
 function getCursorCoordinates(zone: SimulationZone, isDashboard: boolean): { x: number; y: number } {
   if (!isDashboard) {
     switch (zone) {
@@ -189,7 +223,9 @@ export function PageGuideSimulator({
   const [sceneIndex, setSceneIndex] = useState(0);
   const [isPlaying, setIsPlaying] = useState(true);
   const [speedIndex, setSpeedIndex] = useState(1); // 1x
-  const [voiceEnabled, setVoiceEnabled] = useState(false); // muted/off by default
+  const [voiceEnabled, setVoiceEnabled] = useState(true);
+  const [availableVoices, setAvailableVoices] = useState<SpeechSynthesisVoice[]>([]);
+  const [selectedVoiceUri, setSelectedVoiceUri] = useState<string>("");
   const [tryItMode, setTryItMode] = useState(false);
   const [typedCount, setTypedCount] = useState(0);
   const [clickedRipple, setClickedRipple] = useState(false);
@@ -213,6 +249,27 @@ export function PageGuideSimulator({
     }
   }, []);
 
+  useEffect(() => {
+    if (typeof window === "undefined" || !("speechSynthesis" in window)) {
+      return;
+    }
+
+    const syncVoices = () => {
+      const voices = window.speechSynthesis.getVoices();
+      setAvailableVoices(voices);
+      const preferred = pickPreferredNarratorVoice(voices);
+      if (preferred) {
+        setSelectedVoiceUri((prev) => prev || preferred.voiceURI);
+      }
+    };
+
+    syncVoices();
+    window.speechSynthesis.addEventListener("voiceschanged", syncVoices);
+    return () => {
+      window.speechSynthesis.removeEventListener("voiceschanged", syncVoices);
+    };
+  }, []);
+
   const speakCaption = useCallback(
     (caption: string) => {
       if (
@@ -224,12 +281,20 @@ export function PageGuideSimulator({
       }
       window.speechSynthesis.cancel();
       const utterance = new SpeechSynthesisUtterance(caption);
+      const voices =
+        availableVoices.length > 0
+          ? availableVoices
+          : window.speechSynthesis.getVoices();
+      const chosen = pickPreferredNarratorVoice(voices, selectedVoiceUri);
+      if (chosen) {
+        utterance.voice = chosen;
+      }
       utterance.rate = Math.min(1.4, Math.max(0.8, speed));
-      utterance.pitch = 1.02;
-      utterance.volume = 0.85;
+      utterance.pitch = 1.0;
+      utterance.volume = 0.9;
       window.speechSynthesis.speak(utterance);
     },
-    [speed, voiceEnabled],
+    [availableVoices, selectedVoiceUri, speed, voiceEnabled],
   );
 
   useEffect(() => {
@@ -1024,6 +1089,21 @@ export function PageGuideSimulator({
                     </>
                   )}
                 </button>
+
+                {availableVoices.length > 0 ? (
+                  <select
+                    aria-label="Narrator voice"
+                    value={selectedVoiceUri}
+                    onChange={(e) => setSelectedVoiceUri(e.target.value)}
+                    className="max-w-[155px] truncate border border-white/35 bg-black px-2 py-1 font-mono text-[10px] text-white focus:border-white focus:outline-none"
+                  >
+                    {availableVoices.map((voice) => (
+                      <option key={voice.voiceURI} value={voice.voiceURI}>
+                        {voice.name}
+                      </option>
+                    ))}
+                  </select>
+                ) : null}
               </div>
 
               <div className="flex items-center gap-2">
