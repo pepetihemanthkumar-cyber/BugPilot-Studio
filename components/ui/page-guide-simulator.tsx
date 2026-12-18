@@ -56,38 +56,42 @@ const SIDEBAR_LABELS = [
 
 const SPEED_OPTIONS = [0.5, 0.75, 1, 1.25, 1.5, 2] as const;
 
-function pickPreferredNarratorVoice(
+function pickVoiceForLanguage(
   voices: SpeechSynthesisVoice[],
-  selectedVoiceUri?: string,
+  language: "en" | "te",
 ): SpeechSynthesisVoice | null {
   if (voices.length === 0) return null;
 
-  if (selectedVoiceUri) {
-    const exact = voices.find((v) => v.voiceURI === selectedVoiceUri);
-    if (exact) return exact;
-  }
-
-  const preferredPatterns = [
-    /proplus[-_\s]?davidwalker/i,
-    /davidwalker/i,
-    /\bdavid\b/i,
-    /\bwalker\b/i,
-    /daniel/i,
-    /samantha/i,
-  ];
-
-  for (const pattern of preferredPatterns) {
-    const match = voices.find(
-      (v) => pattern.test(v.name) || pattern.test(v.voiceURI),
+  if (language === "te") {
+    return (
+      voices.find((v) => /^te(-|_|$)/i.test(v.lang) || /telugu/i.test(v.name)) ??
+      voices.find((v) => /india|lekha|rishi|daniel/i.test(v.name)) ??
+      voices[0] ??
+      null
     );
-    if (match) return match;
   }
 
   return (
+    voices.find((v) => /\bdaniel\b/i.test(v.name) || /\bdaniel\b/i.test(v.voiceURI)) ??
     voices.find((v) => /^en(-|_|$)/i.test(v.lang)) ??
     voices[0] ??
     null
   );
+}
+
+function buildTeluguCaption(scene: SimulationScene, index: number, total: number): string {
+  const stepPrefix = `దశ ${index + 1} / ${total}: `;
+  switch (scene.action) {
+    case "type":
+      return `${stepPrefix}${scene.targetLabel} బాక్స్‌లో ${scene.inputText ?? "వివరాలు"} టైప్ చేయండి.`;
+    case "select":
+      return `${stepPrefix}${scene.optionText ?? scene.targetLabel} ఎంపికను ఎంచుకోండి.`;
+    case "scroll":
+      return `${stepPrefix}${scene.targetLabel} విభాగంలో ఫలితాలు మరియు వివరాలు చూడండి.`;
+    case "click":
+    default:
+      return `${stepPrefix}${scene.targetLabel} బటన్ పై క్లిక్ చేయండి.`;
+  }
 }
 
 function getCursorCoordinates(zone: SimulationZone, isDashboard: boolean): { x: number; y: number } {
@@ -224,8 +228,8 @@ export function PageGuideSimulator({
   const [isPlaying, setIsPlaying] = useState(true);
   const [speedIndex, setSpeedIndex] = useState(2); // 1x default like YouTube
   const [voiceEnabled, setVoiceEnabled] = useState(true);
+  const [language, setLanguage] = useState<"en" | "te">("en");
   const [availableVoices, setAvailableVoices] = useState<SpeechSynthesisVoice[]>([]);
-  const [selectedVoiceUri, setSelectedVoiceUri] = useState<string>("");
   const [tryItMode, setTryItMode] = useState(false);
   const [typedCount, setTypedCount] = useState(0);
   const [clickedRipple, setClickedRipple] = useState(false);
@@ -259,12 +263,7 @@ export function PageGuideSimulator({
     }
 
     const syncVoices = () => {
-      const voices = window.speechSynthesis.getVoices();
-      setAvailableVoices(voices);
-      const preferred = pickPreferredNarratorVoice(voices);
-      if (preferred) {
-        setSelectedVoiceUri((prev) => prev || preferred.voiceURI);
-      }
+      setAvailableVoices(window.speechSynthesis.getVoices());
     };
 
     syncVoices();
@@ -275,7 +274,7 @@ export function PageGuideSimulator({
   }, []);
 
   const speakCaption = useCallback(
-    (caption: string) => {
+    (scene: SimulationScene, index: number) => {
       if (
         !voiceEnabled ||
         typeof window === "undefined" ||
@@ -284,12 +283,17 @@ export function PageGuideSimulator({
         return;
       }
       window.speechSynthesis.cancel();
-      const utterance = new SpeechSynthesisUtterance(caption);
+      const textToSpeak =
+        language === "te"
+          ? buildTeluguCaption(scene, index, scenes.length)
+          : scene.caption;
+      const utterance = new SpeechSynthesisUtterance(textToSpeak);
+      utterance.lang = language === "te" ? "te-IN" : "en-GB";
       const voices =
         availableVoices.length > 0
           ? availableVoices
           : window.speechSynthesis.getVoices();
-      const chosen = pickPreferredNarratorVoice(voices, selectedVoiceUri);
+      const chosen = pickVoiceForLanguage(voices, language);
       if (chosen) {
         utterance.voice = chosen;
       }
@@ -298,7 +302,7 @@ export function PageGuideSimulator({
       utterance.volume = 0.9;
       window.speechSynthesis.speak(utterance);
     },
-    [availableVoices, selectedVoiceUri, speed, voiceEnabled],
+    [availableVoices, language, scenes.length, speed, voiceEnabled],
   );
 
   useEffect(() => {
@@ -311,7 +315,7 @@ export function PageGuideSimulator({
       return;
     }
 
-    speakCaption(currentScene.caption);
+    speakCaption(currentScene, sceneIndex);
 
     const baseMs = Math.max(4200, Math.round(currentScene.durationMs * 1.7));
     const effectiveDuration = Math.max(1500, Math.round(baseMs / speed));
@@ -450,7 +454,7 @@ export function PageGuideSimulator({
     setClickedRipple(false);
     setSceneIndex(index);
     if (!isPlaying && voiceEnabled && scenes[index]) {
-      speakCaption(scenes[index]!.caption);
+      speakCaption(scenes[index]!, index);
     }
   }
 
@@ -478,10 +482,10 @@ export function PageGuideSimulator({
       setClickedRipple(false);
       setSceneIndex(nextIdx);
       if (speakOnEnd && voiceEnabled && targetScene) {
-        speakCaption(targetScene.caption);
+        speakCaption(targetScene, nextIdx);
       }
     } else if (speakOnEnd && voiceEnabled && targetScene && !isPlaying) {
-      speakCaption(targetScene.caption);
+      speakCaption(targetScene, nextIdx);
     }
     setSceneFraction(nextFraction);
   }
@@ -1064,7 +1068,9 @@ export function PageGuideSimulator({
                     <span className="mr-2 border border-white/40 px-1.5 py-0.5 font-mono text-[10px] uppercase">
                       {sceneIndex + 1}/{scenes.length}
                     </span>
-                    {currentScene.caption}
+                    {language === "te"
+                      ? buildTeluguCaption(currentScene, sceneIndex, scenes.length)
+                      : currentScene.caption}
                   </p>
                   {currentScene.resultBadge ? (
                     <span className="border border-white bg-black px-2 py-0.5 font-mono text-[10px] font-bold uppercase text-white">
@@ -1224,7 +1230,7 @@ export function PageGuideSimulator({
                     if (!next) {
                       stopSpeech();
                     } else if (currentScene) {
-                      speakCaption(currentScene.caption);
+                      speakCaption(currentScene, sceneIndex);
                     }
                   }}
                   className="inline-flex items-center gap-1 border border-white/35 bg-black px-2.5 py-1 font-mono text-[10px] uppercase text-white hover:border-white"
@@ -1232,7 +1238,7 @@ export function PageGuideSimulator({
                   {voiceEnabled ? (
                     <>
                       <Volume2 className="h-3 w-3" aria-hidden="true" />
-                      <span>Voice On</span>
+                      <span>Daniel • On</span>
                     </>
                   ) : (
                     <>
@@ -1242,20 +1248,17 @@ export function PageGuideSimulator({
                   )}
                 </button>
 
-                {availableVoices.length > 0 ? (
-                  <select
-                    aria-label="Narrator voice"
-                    value={selectedVoiceUri}
-                    onChange={(e) => setSelectedVoiceUri(e.target.value)}
-                    className="max-w-[155px] truncate border border-white/35 bg-black px-2 py-1 font-mono text-[10px] text-white focus:border-white focus:outline-none"
-                  >
-                    {availableVoices.map((voice) => (
-                      <option key={voice.voiceURI} value={voice.voiceURI}>
-                        {voice.name}
-                      </option>
-                    ))}
-                  </select>
-                ) : null}
+                <button
+                  type="button"
+                  onClick={() => {
+                    const nextLang = language === "en" ? "te" : "en";
+                    setLanguage(nextLang);
+                    stopSpeech();
+                  }}
+                  className="border border-white/35 bg-black px-2.5 py-1 font-mono text-[10px] uppercase text-white hover:border-white"
+                >
+                  {language === "en" ? "EN / తెలుగు" : "తెలుగు / EN"}
+                </button>
               </div>
 
               <div className="flex items-center gap-2">
