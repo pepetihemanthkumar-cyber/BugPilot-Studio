@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { usePathname } from "next/navigation";
 import { motion } from "framer-motion";
 import {
@@ -37,6 +37,13 @@ import {
 
 interface PageInfoGuideProps {
   placement?: "inline" | "floating";
+}
+
+interface SpotlightRect {
+  top: number;
+  left: number;
+  width: number;
+  height: number;
 }
 
 function StepIcon({ icon }: { icon: PageGuideIconKey }) {
@@ -109,149 +116,85 @@ function useGuideAcknowledged(storageKey: string): [boolean, (next: boolean) => 
   return [localOverride ?? acknowledged, setAck];
 }
 
-function AnimatedWalkthroughScreen({
-  step,
-  isPlaying,
-}: {
-  step: ResolvedPageGuideStep;
-  isPlaying: boolean;
-}) {
-  const fullText = step.demo.typedText;
-  const [typedCount, setTypedCount] = useState(fullText.length);
-  const [phase, setPhase] = useState<"typing" | "clicking" | "result">("result");
+/**
+ * Finds the real interactive element on the current page matching the active walkthrough step
+ * so the spotlight + animated cursor point directly at the live page UI.
+ */
+function findLiveElementForStep(
+  routeKey: string,
+  stepIndex: number,
+  step: ResolvedPageGuideStep,
+): HTMLElement | null {
+  if (typeof document === "undefined") return null;
+  const scope = document.querySelector("main") ?? document.body;
 
-  useEffect(() => {
-    if (!isPlaying) {
-      return;
-    }
+  const buttonText = step.demo.buttonText.toLowerCase();
+  const fieldHint = step.demo.fieldLabel.toLowerCase();
 
-    let charIdx = 0;
-    const typeInterval = window.setInterval(() => {
-      charIdx += 1;
-      if (charIdx <= fullText.length) {
-        setTypedCount(charIdx);
-        setPhase("typing");
-      } else {
-        window.clearInterval(typeInterval);
-      }
-    }, Math.max(24, Math.min(55, Math.floor(1500 / Math.max(1, fullText.length)))));
+  const visible = (el: Element | null): el is HTMLElement => {
+    if (!(el instanceof HTMLElement)) return false;
+    if (el.closest("[data-page-guide-ui='true']")) return false;
+    const rect = el.getBoundingClientRect();
+    return rect.width > 12 && rect.height > 12;
+  };
 
-    const clickTimer = window.setTimeout(() => {
-      setTypedCount(fullText.length);
-      setPhase("clicking");
-    }, 1650);
+  const buttons = Array.from(scope.querySelectorAll("button, a")).filter(visible);
+  const inputs = Array.from(
+    scope.querySelectorAll("input, textarea, select"),
+  ).filter(visible);
+  const sections = Array.from(
+    scope.querySelectorAll("section, form, table, pre, [class*='frosted-glass']"),
+  ).filter(visible);
 
-    const resultTimer = window.setTimeout(() => {
-      setPhase("result");
-    }, 2450);
+  // Step 1: Prefer primary input/tab/button matching field or button text
+  if (stepIndex === 0) {
+    const matchedBtn = buttons.find((btn) =>
+      btn.textContent?.toLowerCase().includes(buttonText.replace("+", "").trim()),
+    );
+    if (routeKey === "/dashboard/test-lab" && matchedBtn) return matchedBtn;
+    if (inputs[0]) return inputs[0];
+    if (matchedBtn) return matchedBtn;
+    if (sections[0]) return sections[0];
+  }
 
-    return () => {
-      window.clearInterval(typeInterval);
-      window.clearTimeout(clickTimer);
-      window.clearTimeout(resultTimer);
-    };
-  }, [fullText, isPlaying]);
+  // Step 2: Prefer matching action button or second input/select
+  if (stepIndex === 1) {
+    const matchedBtn = buttons.find((btn) => {
+      const text = btn.textContent?.toLowerCase() ?? "";
+      return (
+        text.includes(buttonText.replace("+", "").trim()) ||
+        buttonText
+          .split(/\s+/)
+          .some((word) => word.length > 3 && text.includes(word))
+      );
+    });
+    if (matchedBtn) return matchedBtn;
+    const matchedInput = inputs.find((inp) => {
+      const ph = inp.getAttribute("placeholder")?.toLowerCase() ?? "";
+      return ph.includes(fieldHint) || inp.tagName === "SELECT";
+    });
+    if (matchedInput) return matchedInput;
+    if (inputs[1]) return inputs[1];
+    if (buttons[0]) return buttons[0];
+  }
 
-  const displayedText = isPlaying ? fullText.slice(0, typedCount) : fullText;
-  const showResult = !isPlaying || phase === "result";
-  const cursorAtButton = isPlaying && phase !== "typing";
+  // Step 3: Prefer result/directory/output section or matching button
+  const matchedSection = sections.find((sec) => {
+    const text = sec.textContent?.toLowerCase() ?? "";
+    return (
+      text.includes("output") ||
+      text.includes("members") ||
+      text.includes("issues") ||
+      text.includes("findings") ||
+      text.includes("audit") ||
+      text.includes("result")
+    );
+  });
+  if (matchedSection) return matchedSection;
+  if (sections[sections.length - 1]) return sections[sections.length - 1] ?? null;
+  if (buttons[buttons.length - 1]) return buttons[buttons.length - 1] ?? null;
 
-  return (
-    <div className="relative mt-3 overflow-hidden border border-white/35 bg-black p-3">
-      {/* Mini Window Chrome */}
-      <div className="flex items-center justify-between border-b border-white/20 pb-2">
-        <div className="flex items-center gap-1.5">
-          <span className="h-2 w-2 rounded-full bg-white/40" />
-          <span className="h-2 w-2 rounded-full bg-white/40" />
-          <span className="h-2 w-2 rounded-full bg-white/40" />
-          <span className="ml-1.5 font-mono text-[10px] uppercase tracking-[0.18em] text-white">
-            {step.demo.screenTitle}
-          </span>
-        </div>
-        <span className="border border-white/30 px-1.5 py-0.5 font-mono text-[9px] uppercase tracking-[0.16em] text-white">
-          {isPlaying ? "SIMULATING" : "PREVIEW"}
-        </span>
-      </div>
-
-      {/* Simulated Interactive Screen */}
-      <div className="relative mt-3 space-y-2.5">
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
-          <div className="flex-1 border border-white/30 bg-black px-2.5 py-2">
-            <p className="font-mono text-[9px] uppercase tracking-[0.18em] text-white/75">
-              {step.demo.fieldLabel}
-            </p>
-            <p className="mt-1 truncate font-mono text-xs text-white">
-              {displayedText}
-              {isPlaying && phase === "typing" ? (
-                <span className="ml-0.5 inline-block h-3.5 w-1.5 bg-white align-middle animate-pulse" />
-              ) : null}
-            </p>
-          </div>
-
-          <motion.div
-            animate={{
-              scale: phase === "clicking" && isPlaying ? 0.92 : 1,
-              backgroundColor:
-                phase === "clicking" && isPlaying ? "#ffffff" : "#000000",
-              color: phase === "clicking" && isPlaying ? "#000000" : "#ffffff",
-            }}
-            transition={{ duration: 0.18 }}
-            className="relative shrink-0 border border-white px-3 py-2 text-center font-mono text-[10px] font-bold uppercase tracking-[0.18em]"
-          >
-            {step.demo.buttonText}
-            {phase === "clicking" && isPlaying ? (
-              <motion.span
-                initial={{ scale: 0.7, opacity: 0.9 }}
-                animate={{ scale: 1.55, opacity: 0 }}
-                transition={{ duration: 0.55 }}
-                className="pointer-events-none absolute inset-0 border border-red-500"
-              />
-            ) : null}
-          </motion.div>
-        </div>
-
-        {/* Simulated Output */}
-        <motion.div
-          initial={false}
-          animate={{
-            opacity: showResult ? 1 : 0.25,
-            y: showResult ? 0 : 4,
-          }}
-          transition={{ duration: 0.25 }}
-          className="border border-white/35 bg-black p-2.5"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="border border-white px-2 py-0.5 font-mono text-[10px] font-bold uppercase tracking-[0.16em] text-white">
-              {step.demo.resultBadge}
-            </span>
-            <span className="font-mono text-[10px] text-white/80">
-              Step {step.step} Complete
-            </span>
-          </div>
-          <p className="mt-1.5 font-mono text-[11px] text-white">
-            {step.demo.resultDetail}
-          </p>
-        </motion.div>
-
-        {/* Animated Red Pointer */}
-        {isPlaying ? (
-          <motion.div
-            aria-hidden="true"
-            initial={{ x: 40, y: 18, opacity: 0 }}
-            animate={
-              cursorAtButton
-                ? { x: 280, y: 26, opacity: 1 }
-                : { x: 96, y: 24, opacity: 1 }
-            }
-            transition={{ duration: 0.55, ease: "easeInOut" }}
-            className="pointer-events-none absolute left-0 top-0 z-10 hidden sm:block"
-          >
-            <MousePointer2 className="h-5 w-5 fill-red-600 text-white drop-shadow" />
-          </motion.div>
-        ) : null}
-      </div>
-    </div>
-  );
+  return null;
 }
 
 export function PageInfoGuide({ placement = "inline" }: PageInfoGuideProps) {
@@ -259,7 +202,6 @@ export function PageInfoGuide({ placement = "inline" }: PageInfoGuideProps) {
   const isDashboard = pathname.startsWith("/dashboard");
   const guide = getPageGuide(pathname);
 
-  // Avoid duplicate button: floating instance only renders outside /dashboard/*
   if (placement === "floating" && isDashboard) {
     return null;
   }
@@ -284,11 +226,14 @@ function PageInfoGuidePanel({
   const [activeStepIndex, setActiveStepIndex] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
   const [voiceEnabled, setVoiceEnabled] = useState(true);
-  const containerRef = useRef<HTMLDivElement | null>(null);
+  const [spotlightRect, setSpotlightRect] = useState<SpotlightRect | null>(null);
+  const [typedCount, setTypedCount] = useState(0);
 
   const guide = getPageGuide(pathname);
   const storageKey = `bugpilot:page-guide-ack:${guide.routeKey}`;
   const [acknowledged, setAcknowledged] = useGuideAcknowledged(storageKey);
+
+  const currentStep = guide.steps[activeStepIndex] ?? guide.steps[0];
 
   const stopSpeech = useCallback(() => {
     if (typeof window !== "undefined" && "speechSynthesis" in window) {
@@ -323,6 +268,76 @@ function PageInfoGuidePanel({
     [guide.problemSolved, guide.steps, guide.title, voiceEnabled],
   );
 
+  // Measure real DOM element on the page for the active step
+  const updateSpotlight = useCallback(() => {
+    if (!open || !currentStep) {
+      setSpotlightRect(null);
+      return;
+    }
+    const target = findLiveElementForStep(
+      guide.routeKey,
+      activeStepIndex,
+      currentStep,
+    );
+    if (!target) {
+      setSpotlightRect(null);
+      return;
+    }
+
+    const rect = target.getBoundingClientRect();
+    setSpotlightRect({
+      top: Math.max(8, rect.top - 6),
+      left: Math.max(8, rect.left - 6),
+      width: Math.min(window.innerWidth - 16, rect.width + 12),
+      height: Math.min(window.innerHeight - 16, rect.height + 12),
+    });
+  }, [activeStepIndex, currentStep, guide.routeKey, open]);
+
+  useEffect(() => {
+    if (!open || !currentStep) return;
+
+    const target = findLiveElementForStep(
+      guide.routeKey,
+      activeStepIndex,
+      currentStep,
+    );
+    if (target) {
+      target.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+
+    const syncTimer = window.setTimeout(updateSpotlight, 180);
+    window.addEventListener("scroll", updateSpotlight, true);
+    window.addEventListener("resize", updateSpotlight);
+
+    return () => {
+      window.clearTimeout(syncTimer);
+      window.removeEventListener("scroll", updateSpotlight, true);
+      window.removeEventListener("resize", updateSpotlight);
+    };
+  }, [activeStepIndex, currentStep, guide.routeKey, open, updateSpotlight]);
+
+  // Typing animation for the live-page action bubble
+  useEffect(() => {
+    if (!open || !currentStep) return;
+    const text = currentStep.demo.typedText;
+    if (!isPlaying) {
+      return;
+    }
+
+    let count = 0;
+    const interval = window.setInterval(() => {
+      count += 1;
+      if (count <= text.length) {
+        setTypedCount(count);
+      } else {
+        window.clearInterval(interval);
+      }
+    }, Math.max(22, Math.min(48, Math.floor(1600 / Math.max(1, text.length)))));
+
+    return () => window.clearInterval(interval);
+  }, [currentStep, isPlaying, open]);
+
+  // Keyboard Esc handler
   useEffect(() => {
     if (!open) {
       stopSpeech();
@@ -337,25 +352,11 @@ function PageInfoGuidePanel({
       }
     }
 
-    function handlePointerDown(event: MouseEvent) {
-      if (
-        containerRef.current &&
-        !containerRef.current.contains(event.target as Node)
-      ) {
-        setIsPlaying(false);
-        stopSpeech();
-        setOpen(false);
-      }
-    }
-
     window.addEventListener("keydown", handleKeyDown);
-    document.addEventListener("mousedown", handlePointerDown);
-    return () => {
-      window.removeEventListener("keydown", handleKeyDown);
-      document.removeEventListener("mousedown", handlePointerDown);
-    };
+    return () => window.removeEventListener("keydown", handleKeyDown);
   }, [open, stopSpeech]);
 
+  // Auto-advance walkthrough steps while playing
   useEffect(() => {
     if (!open || !isPlaying) return;
 
@@ -363,6 +364,7 @@ function PageInfoGuidePanel({
 
     const timer = window.setTimeout(() => {
       if (activeStepIndex < guide.steps.length - 1) {
+        setTypedCount(0);
         setActiveStepIndex((prev) => prev + 1);
       } else {
         setIsPlaying(false);
@@ -382,6 +384,7 @@ function PageInfoGuidePanel({
       stopSpeech();
       setOpen(false);
     } else {
+      setTypedCount(0);
       setActiveStepIndex(0);
       setOpen(true);
       setIsPlaying(true);
@@ -394,8 +397,8 @@ function PageInfoGuidePanel({
       stopSpeech();
       return;
     }
-
     if (activeStepIndex >= guide.steps.length - 1) {
+      setTypedCount(0);
       setActiveStepIndex(0);
     }
     setIsPlaying(true);
@@ -403,12 +406,14 @@ function PageInfoGuidePanel({
 
   function handleReplay() {
     stopSpeech();
+    setTypedCount(0);
     setActiveStepIndex(0);
     setIsPlaying(true);
   }
 
   function handleNextStep() {
     stopSpeech();
+    setTypedCount(0);
     const nextIdx = (activeStepIndex + 1) % guide.steps.length;
     setActiveStepIndex(nextIdx);
     if (voiceEnabled && !isPlaying) {
@@ -421,23 +426,26 @@ function PageInfoGuidePanel({
     setVoiceEnabled(next);
     if (!next) {
       stopSpeech();
-    } else if (isPlaying && typeof window !== "undefined" && "speechSynthesis" in window) {
-      const step = guide.steps[activeStepIndex];
-      if (step) {
-        window.speechSynthesis.cancel();
-        const utterance = new SpeechSynthesisUtterance(
-          `Step ${step.step}: ${step.title}. ${step.action} Result: ${step.outcome}`,
-        );
-        utterance.rate = 0.98;
-        utterance.pitch = 1.02;
-        utterance.volume = 0.9;
-        window.speechSynthesis.speak(utterance);
-      }
+    } else if (
+      isPlaying &&
+      typeof window !== "undefined" &&
+      "speechSynthesis" in window &&
+      currentStep
+    ) {
+      window.speechSynthesis.cancel();
+      const utterance = new SpeechSynthesisUtterance(
+        `Step ${currentStep.step}: ${currentStep.title}. ${currentStep.action} Result: ${currentStep.outcome}`,
+      );
+      utterance.rate = 0.98;
+      utterance.pitch = 1.02;
+      utterance.volume = 0.9;
+      window.speechSynthesis.speak(utterance);
     }
   }
 
   function handleSelectStep(idx: number) {
     stopSpeech();
+    setTypedCount(0);
     setActiveStepIndex(idx);
     if (!isPlaying && voiceEnabled) {
       speakStep(idx);
@@ -455,7 +463,6 @@ function PageInfoGuidePanel({
     setAcknowledged(false);
   }
 
-  const currentStep = guide.steps[activeStepIndex] ?? guide.steps[0];
   const progressPercent =
     guide.steps.length > 0
       ? Math.round(((activeStepIndex + 1) / guide.steps.length) * 100)
@@ -466,13 +473,19 @@ function PageInfoGuidePanel({
       ? `fixed right-4 z-50 ${pathname === "/" ? "top-20" : "top-4"}`
       : "relative z-40";
 
+  const demoText = currentStep
+    ? isPlaying
+      ? currentStep.demo.typedText.slice(0, typedCount)
+      : currentStep.demo.typedText
+    : "";
+
   return (
-    <div ref={containerRef} className={wrapperClass}>
+    <div data-page-guide-ui="true" className={wrapperClass}>
       <button
         type="button"
         aria-expanded={open}
         aria-label={`Page guide for ${guide.title}`}
-        title={`How to use: ${guide.title}`}
+        title={`Watch how to use: ${guide.title}`}
         onClick={handleToggleOpen}
         className="group relative flex h-8 w-8 items-center justify-center rounded-full border border-red-400 bg-red-600 text-white shadow-md transition-all hover:scale-105 hover:bg-red-500 active:scale-95"
       >
@@ -481,63 +494,63 @@ function PageInfoGuidePanel({
         </span>
       </button>
 
-      {open ? (
-        <div
-          role="dialog"
-          aria-label={guide.title}
-          className="fixed right-4 top-16 z-50 w-[calc(100vw-2rem)] max-w-lg max-h-[84vh] overflow-y-auto border border-white/30 bg-black p-5 text-left text-white shadow-[0_24px_64px_rgba(0,0,0,0.98)] sm:right-6"
-        >
-          <div className="flex items-start justify-between gap-3 border-b border-white/20 pb-3.5">
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="border border-white/35 bg-black px-2 py-0.5 font-mono text-[10px] uppercase tracking-[0.22em] text-white">
-                  {guide.badge}
-                </span>
-                <span className="font-mono text-[11px] text-white/80">
-                  {guide.routeKey}
-                </span>
-              </div>
-              <h2 className="mt-2 text-lg font-semibold tracking-tight text-white">
-                {guide.title}
-              </h2>
-            </div>
+      {open && currentStep ? (
+        <>
+          {/* Click-outside backdrop */}
+          <div
+            className="fixed inset-0 z-40 bg-black/55"
+            onClick={() => {
+              setIsPlaying(false);
+              stopSpeech();
+              setOpen(false);
+            }}
+            aria-hidden="true"
+          />
 
-            <button
-              type="button"
-              aria-label="Close page guide"
-              onClick={() => {
-                setIsPlaying(false);
-                stopSpeech();
-                setOpen(false);
+          {/* Live Spotlight Cutout directly on the real page element */}
+          {spotlightRect ? (
+            <motion.div
+              aria-hidden="true"
+              initial={false}
+              animate={{
+                top: spotlightRect.top,
+                left: spotlightRect.left,
+                width: spotlightRect.width,
+                height: spotlightRect.height,
               }}
-              className="flex h-8 w-8 shrink-0 items-center justify-center border border-white/30 bg-black text-white transition-colors hover:border-white hover:bg-white/10"
+              transition={{ type: "spring", stiffness: 260, damping: 28 }}
+              className="pointer-events-none fixed z-50 border-2 border-white shadow-[0_0_0_9999px_rgba(0,0,0,0.62)]"
             >
-              <X className="h-4 w-4" aria-hidden="true" />
-            </button>
-          </div>
+              {/* Animated Red Pointer on the actual page element */}
+              <motion.div
+                animate={{
+                  x: [8, 22, 14],
+                  y: [8, 16, 10],
+                  scale: isPlaying ? [1, 0.88, 1] : 1,
+                }}
+                transition={{
+                  repeat: isPlaying ? Infinity : 0,
+                  duration: 1.4,
+                  ease: "easeInOut",
+                }}
+                className="absolute -bottom-5 right-4 flex items-center gap-1.5"
+              >
+                <MousePointer2 className="h-6 w-6 fill-red-600 text-white drop-shadow" />
+                <span className="border border-white bg-black px-2 py-0.5 font-mono text-[10px] font-bold uppercase tracking-[0.15em] text-white">
+                  Step {currentStep.step}: {currentStep.demo.buttonText}
+                </span>
+              </motion.div>
+            </motion.div>
+          ) : null}
 
-          <div className="mt-3.5 grid gap-2.5 sm:grid-cols-2">
-            <div className="border border-white/20 bg-black p-3">
-              <p className="font-mono text-[10px] font-semibold uppercase tracking-[0.22em] text-white">
-                What This Page Does
-              </p>
-              <p className="mt-1.5 text-xs leading-relaxed text-white">
-                {guide.summary}
-              </p>
-            </div>
-            <div className="border border-white/20 bg-black p-3">
-              <p className="font-mono text-[10px] font-semibold uppercase tracking-[0.22em] text-white">
-                Problem It Solves
-              </p>
-              <p className="mt-1.5 text-xs leading-relaxed text-white">
-                {guide.problemSolved}
-              </p>
-            </div>
-          </div>
-
-          {currentStep ? (
-            <div className="mt-4 border border-white/45 bg-black p-3.5">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/20 pb-2.5">
+          {/* Solid Black & White Walkthrough Controller Panel */}
+          <div
+            role="dialog"
+            aria-label={guide.title}
+            className="fixed bottom-4 right-4 z-50 w-[calc(100vw-2rem)] max-w-md max-h-[78vh] overflow-y-auto border border-white/45 bg-black p-4 text-left text-white shadow-[0_24px_64px_rgba(0,0,0,0.98)] sm:right-6"
+          >
+            <div className="flex items-start justify-between gap-3 border-b border-white/20 pb-3">
+              <div>
                 <div className="flex items-center gap-2">
                   <span
                     className={`h-2 w-2 rounded-full ${
@@ -545,178 +558,195 @@ function PageInfoGuidePanel({
                     }`}
                     aria-hidden="true"
                   />
-                  <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.2em] text-white">
-                    Animated Video Demo • Step {currentStep.step} / {guide.steps.length}
+                  <span className="border border-white/40 bg-black px-2 py-0.5 font-mono text-[10px] uppercase tracking-[0.2em] text-white">
+                    Live Page Tour • {currentStep.step}/{guide.steps.length}
                   </span>
                 </div>
-
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={handlePlayPause}
-                    className="inline-flex items-center gap-1 border border-white/50 bg-black px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.16em] text-white hover:bg-white hover:text-black"
-                  >
-                    {isPlaying ? (
-                      <>
-                        <Pause className="h-3 w-3" aria-hidden="true" />
-                        <span>Pause</span>
-                      </>
-                    ) : (
-                      <>
-                        <Play className="h-3 w-3" aria-hidden="true" />
-                        <span>Play</span>
-                      </>
-                    )}
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={handleNextStep}
-                    aria-label="Next step"
-                    title="Next step"
-                    className="flex h-6 w-6 items-center justify-center border border-white/35 bg-black text-white hover:bg-white hover:text-black"
-                  >
-                    <SkipForward className="h-3 w-3" aria-hidden="true" />
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={handleReplay}
-                    aria-label="Replay walkthrough"
-                    title="Replay from Step 1"
-                    className="flex h-6 w-6 items-center justify-center border border-white/35 bg-black text-white hover:bg-white hover:text-black"
-                  >
-                    <RotateCcw className="h-3 w-3" aria-hidden="true" />
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={handleToggleVoice}
-                    aria-label={voiceEnabled ? "Mute voice narration" : "Enable voice narration"}
-                    title={voiceEnabled ? "Voice On" : "Voice Muted"}
-                    className="inline-flex items-center gap-1 border border-white/35 bg-black px-2 py-1 font-mono text-[10px] uppercase tracking-[0.14em] text-white hover:bg-white hover:text-black"
-                  >
-                    {voiceEnabled ? (
-                      <>
-                        <Volume2 className="h-3 w-3" aria-hidden="true" />
-                        <span>Voice</span>
-                      </>
-                    ) : (
-                      <>
-                        <VolumeX className="h-3 w-3" aria-hidden="true" />
-                        <span>Muted</span>
-                      </>
-                    )}
-                  </button>
-                </div>
+                <h2 className="mt-2 text-base font-semibold text-white">
+                  {guide.title}
+                </h2>
+                <p className="mt-1 text-xs leading-relaxed text-white">
+                  {guide.problemSolved}
+                </p>
               </div>
 
-              <div className="mt-2.5 h-1.5 w-full overflow-hidden border border-white/25 bg-black">
-                <div
-                  className="h-full bg-white transition-all duration-300"
-                  style={{ width: `${progressPercent}%` }}
-                />
+              <button
+                type="button"
+                aria-label="Close page guide"
+                onClick={() => {
+                  setIsPlaying(false);
+                  stopSpeech();
+                  setOpen(false);
+                }}
+                className="flex h-7 w-7 shrink-0 items-center justify-center border border-white/35 bg-black text-white hover:bg-white hover:text-black"
+              >
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            </div>
+
+            {/* Player Controls */}
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={handlePlayPause}
+                  className="inline-flex items-center gap-1 border border-white bg-black px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.16em] text-white hover:bg-white hover:text-black"
+                >
+                  {isPlaying ? (
+                    <>
+                      <Pause className="h-3 w-3" aria-hidden="true" />
+                      <span>Pause</span>
+                    </>
+                  ) : (
+                    <>
+                      <Play className="h-3 w-3" aria-hidden="true" />
+                      <span>Play Tour</span>
+                    </>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleNextStep}
+                  aria-label="Next step"
+                  title="Next step"
+                  className="flex h-6 w-6 items-center justify-center border border-white/40 bg-black text-white hover:bg-white hover:text-black"
+                >
+                  <SkipForward className="h-3 w-3" aria-hidden="true" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleReplay}
+                  aria-label="Replay tour"
+                  title="Replay from Step 1"
+                  className="flex h-6 w-6 items-center justify-center border border-white/40 bg-black text-white hover:bg-white hover:text-black"
+                >
+                  <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                </button>
               </div>
 
-              <AnimatedWalkthroughScreen
-                key={`${guide.routeKey}-${currentStep.step}-${isPlaying ? "play" : "stop"}`}
-                step={currentStep}
-                isPlaying={isPlaying}
+              <button
+                type="button"
+                onClick={handleToggleVoice}
+                className="inline-flex items-center gap-1 border border-white/40 bg-black px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.14em] text-white hover:bg-white hover:text-black"
+              >
+                {voiceEnabled ? (
+                  <>
+                    <Volume2 className="h-3 w-3" aria-hidden="true" />
+                    <span>Voice On</span>
+                  </>
+                ) : (
+                  <>
+                    <VolumeX className="h-3 w-3" aria-hidden="true" />
+                    <span>Muted</span>
+                  </>
+                )}
+              </button>
+            </div>
+
+            <div className="mt-2 h-1 w-full overflow-hidden border border-white/25 bg-black">
+              <div
+                className="h-full bg-white transition-all duration-300"
+                style={{ width: `${progressPercent}%` }}
               />
             </div>
-          ) : null}
 
-          <div className="mt-4">
-            <p className="font-mono text-[11px] font-semibold uppercase tracking-[0.22em] text-white">
-              How To Use This Page (Click Any Step)
-            </p>
-            <ol className="mt-2.5 space-y-2">
+            {/* Active Step Live Example Box */}
+            <div className="mt-3 border border-white/40 bg-black p-3">
+              <div className="flex items-center gap-2">
+                <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-white bg-black font-mono text-[11px] font-bold text-white">
+                  {currentStep.step}
+                </span>
+                <StepIcon icon={currentStep.icon} />
+                <span className="text-sm font-semibold text-white">
+                  {currentStep.title}
+                </span>
+              </div>
+
+              <p className="mt-2 text-xs leading-relaxed text-white">
+                {currentStep.action}
+              </p>
+
+              <div className="mt-2 border border-white/25 bg-black p-2">
+                <p className="font-mono text-[9px] uppercase tracking-[0.18em] text-white/80">
+                  Example Input / Paste ({currentStep.demo.fieldLabel})
+                </p>
+                <p className="mt-1 truncate font-mono text-xs text-white">
+                  {demoText}
+                  {isPlaying ? (
+                    <span className="ml-0.5 inline-block h-3 w-1 bg-white align-middle animate-pulse" />
+                  ) : null}
+                </p>
+              </div>
+
+              <p className="mt-2 font-mono text-[11px] text-white">
+                Result: {currentStep.outcome}
+              </p>
+            </div>
+
+            {/* Step Switcher List */}
+            <div className="mt-3 space-y-1.5">
               {guide.steps.map((step, idx) => {
                 const isActive = idx === activeStepIndex;
                 return (
-                  <li key={step.step}>
-                    <button
-                      type="button"
-                      onClick={() => handleSelectStep(idx)}
-                      className={`w-full border bg-black p-3 text-left transition-colors ${
-                        isActive
-                          ? "border-white"
-                          : "border-white/25 hover:border-white/60"
-                      }`}
-                    >
-                      <div className="flex items-center gap-2">
-                        <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-white/70 bg-black font-mono text-xs font-semibold text-white">
-                          {step.step}
-                        </span>
-                        <StepIcon icon={step.icon} />
-                        <span className="text-sm font-semibold text-white">
-                          Step {step.step}: {step.title}
-                        </span>
-                      </div>
-                      <p className="mt-1.5 text-xs leading-relaxed text-white">
-                        {step.action}
-                      </p>
-                      <p className="mt-1.5 border-t border-white/15 pt-1.5 font-mono text-[11px] text-white">
-                        Result: {step.outcome}
-                      </p>
-                    </button>
-                  </li>
+                  <button
+                    key={step.step}
+                    type="button"
+                    onClick={() => handleSelectStep(idx)}
+                    className={`flex w-full items-center justify-between gap-2 border bg-black px-3 py-2 text-left transition-colors ${
+                      isActive
+                        ? "border-white"
+                        : "border-white/25 hover:border-white/60"
+                    }`}
+                  >
+                    <span className="font-mono text-[11px] text-white">
+                      Step {step.step}: {step.title}
+                    </span>
+                    <span className="font-mono text-[10px] text-white/80">
+                      {isActive ? "ACTIVE" : "VIEW"}
+                    </span>
+                  </button>
                 );
               })}
-            </ol>
-          </div>
-
-          <div className="mt-4">
-            <p className="font-mono text-[10px] uppercase tracking-[0.24em] text-white">
-              Best Used For
-            </p>
-            <div className="mt-1.5 flex flex-wrap gap-1.5">
-              {guide.useCases.map((tag) => (
-                <span
-                  key={tag}
-                  className="border border-white/30 bg-black px-2.5 py-1 font-mono text-[11px] text-white"
-                >
-                  {tag}
-                </span>
-              ))}
             </div>
-          </div>
 
-          <div className="mt-4 border border-white/30 bg-black p-3.5">
-            <p className="font-mono text-[10px] font-semibold uppercase tracking-[0.22em] text-white">
-              Pro Tip
-            </p>
-            <p className="mt-1 text-xs leading-relaxed text-white">
-              {guide.proTip}
-            </p>
-          </div>
+            <div className="mt-3 border border-white/25 bg-black p-2.5">
+              <p className="font-mono text-[10px] font-semibold uppercase tracking-[0.2em] text-white">
+                Pro Tip
+              </p>
+              <p className="mt-1 text-[11px] leading-relaxed text-white">
+                {guide.proTip}
+              </p>
+            </div>
 
-          <div className="mt-4 flex items-center justify-between gap-2 border-t border-white/20 pt-3.5">
-            {acknowledged ? (
+            <div className="mt-3 flex items-center justify-between gap-2 border-t border-white/20 pt-2.5">
+              {acknowledged ? (
+                <button
+                  type="button"
+                  onClick={handleResetAck}
+                  className="inline-flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.18em] text-white hover:underline"
+                >
+                  <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                  <span>Reset</span>
+                </button>
+              ) : (
+                <span className="font-mono text-[10px] text-white">
+                  Esc or click outside to exit tour
+                </span>
+              )}
+
               <button
                 type="button"
-                onClick={handleResetAck}
-                className="inline-flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.18em] text-white hover:underline"
+                onClick={handleAcknowledge}
+                className="inline-flex items-center gap-1.5 border border-white/60 bg-black px-3 py-1 font-mono text-[10px] uppercase tracking-[0.2em] text-white hover:bg-white hover:text-black"
               >
-                <RotateCcw className="h-3 w-3" aria-hidden="true" />
-                <span>Reset badge</span>
+                <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+                <span>{acknowledged ? "Got it ✓" : "Got it"}</span>
               </button>
-            ) : (
-              <span className="font-mono text-[11px] text-white">
-                Press Esc or click outside to close
-              </span>
-            )}
-
-            <button
-              type="button"
-              onClick={handleAcknowledge}
-              className="inline-flex items-center gap-1.5 border border-white/60 bg-black px-3.5 py-1.5 font-mono text-[11px] uppercase tracking-[0.2em] text-white transition-colors hover:bg-white hover:text-black"
-            >
-              <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>{acknowledged ? "Got it ✓" : "Got it"}</span>
-            </button>
+            </div>
           </div>
-        </div>
+        </>
       ) : null}
     </div>
   );
