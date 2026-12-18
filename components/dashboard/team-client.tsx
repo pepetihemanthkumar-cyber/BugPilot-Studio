@@ -89,44 +89,55 @@ export function TeamClient({
 
   async function handleRoleChange(memberId: string, role: OrgRole) {
     setErrorMessage(null);
-    const response = await fetch(
-      `/api/v1/organizations/${organizationId}/members/${memberId}`,
-      {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ role }),
-      },
-    );
+    try {
+      const response = await fetch(
+        `/api/v1/organizations/${organizationId}/members/${memberId}`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ role }),
+        },
+      );
 
-    const data = (await response.json()) as {
-      member?: { id: string; role: OrgRole };
-      error?: string;
-    };
+      const data = (await response.json()) as {
+        member?: { id: string; role: OrgRole };
+        error?: string;
+      };
 
-    if (!response.ok || !data.member) {
-      setErrorMessage(data.error ?? "Unable to update member role.");
-      return;
+      if (!response.ok || !data.member) {
+        setErrorMessage(data.error ?? "Unable to update member role.");
+        return;
+      }
+
+      const updatedMember = data.member;
+      setMembers((prev) =>
+        prev.map((m) =>
+          m.id === memberId ? { ...m, role: updatedMember.role } : m,
+        ),
+      );
+    } catch {
+      setErrorMessage("Network error while updating member role.");
     }
-
-    setMembers((prev) =>
-      prev.map((m) => (m.id === memberId ? { ...m, role: data.member!.role } : m)),
-    );
   }
 
   async function handleRemoveMember(memberId: string) {
     setErrorMessage(null);
-    const response = await fetch(
-      `/api/v1/organizations/${organizationId}/members/${memberId}`,
-      { method: "DELETE" },
-    );
+    try {
+      const response = await fetch(
+        `/api/v1/organizations/${organizationId}/members/${memberId}`,
+        { method: "DELETE" },
+      );
 
-    const data = (await response.json()) as { error?: string };
-    if (!response.ok) {
-      setErrorMessage(data.error ?? "Unable to remove member.");
-      return;
+      const data = (await response.json()) as { error?: string };
+      if (!response.ok) {
+        setErrorMessage(data.error ?? "Unable to remove member.");
+        return;
+      }
+
+      setMembers((prev) => prev.filter((m) => m.id !== memberId));
+    } catch {
+      setErrorMessage("Network error while removing member.");
     }
-
-    setMembers((prev) => prev.filter((m) => m.id !== memberId));
   }
 
   async function handleCopyInvite() {

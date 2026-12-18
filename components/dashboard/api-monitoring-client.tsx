@@ -196,11 +196,17 @@ export function ApiMonitoringClient({
   }
 
   async function handleDelete(id: string) {
-    const response = await fetch(`/api/v1/api-monitors/${id}`, {
-      method: "DELETE",
-    });
-    if (response.ok) {
-      setMonitors((prev) => prev.filter((item) => item.id !== id));
+    try {
+      const response = await fetch(`/api/v1/api-monitors/${id}`, {
+        method: "DELETE",
+      });
+      if (response.ok) {
+        setMonitors((prev) => prev.filter((item) => item.id !== id));
+      } else {
+        setBatchSummary("Unable to delete monitor.");
+      }
+    } catch {
+      setBatchSummary("Network error while deleting monitor.");
     }
   }
 

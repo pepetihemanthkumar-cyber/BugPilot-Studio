@@ -86,6 +86,8 @@ export function LogsClient({
       };
       setLogs(data.logs);
       setPagination(data.pagination);
+    } catch {
+      // Preserve current logs on transient network failure
     } finally {
       setLoading(false);
     }

@@ -171,13 +171,20 @@ export function RegressionTestingClient({
   }
 
   async function handleDelete(id: string) {
-    const response = await fetch(`/api/v1/regression-tests/${id}`, {
-      method: "DELETE",
-    });
-    if (response.ok) {
-      const nextTests = tests.filter((item) => item.id !== id);
-      setTests(nextTests);
-      setSummary(computeSummary(nextTests));
+    setFormError(null);
+    try {
+      const response = await fetch(`/api/v1/regression-tests/${id}`, {
+        method: "DELETE",
+      });
+      if (response.ok) {
+        const nextTests = tests.filter((item) => item.id !== id);
+        setTests(nextTests);
+        setSummary(computeSummary(nextTests));
+      } else {
+        setFormError("Unable to delete regression test.");
+      }
+    } catch {
+      setFormError("Network error while deleting regression test.");
     }
   }
 

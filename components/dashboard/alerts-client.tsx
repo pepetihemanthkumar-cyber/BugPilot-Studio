@@ -121,12 +121,19 @@ export function AlertsClient({
   }
 
   async function handleDeleteChannel(id: string) {
-    const response = await fetch(`/api/v1/notification-channels/${id}`, {
-      method: "DELETE",
-    });
-    if (response.ok) {
-      setChannels((prev) => prev.filter((ch) => ch.id !== id));
-      setRules((prev) => prev.filter((r) => r.channelId !== id));
+    setChannelError(null);
+    try {
+      const response = await fetch(`/api/v1/notification-channels/${id}`, {
+        method: "DELETE",
+      });
+      if (response.ok) {
+        setChannels((prev) => prev.filter((ch) => ch.id !== id));
+        setRules((prev) => prev.filter((r) => r.channelId !== id));
+      } else {
+        setChannelError("Unable to delete notification channel.");
+      }
+    } catch {
+      setChannelError("Network error while deleting channel.");
     }
   }
 
@@ -229,26 +236,40 @@ export function AlertsClient({
   }
 
   async function handleToggleRule(rule: AlertRuleItem) {
-    const response = await fetch(`/api/v1/alerts/${rule.id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ isActive: !rule.isActive }),
-    });
-    if (response.ok) {
-      setRules((prev) =>
-        prev.map((item) =>
-          item.id === rule.id ? { ...item, isActive: !rule.isActive } : item,
-        ),
-      );
+    setRuleError(null);
+    try {
+      const response = await fetch(`/api/v1/alerts/${rule.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ isActive: !rule.isActive }),
+      });
+      if (response.ok) {
+        setRules((prev) =>
+          prev.map((item) =>
+            item.id === rule.id ? { ...item, isActive: !rule.isActive } : item,
+          ),
+        );
+      } else {
+        setRuleError("Unable to update alert rule.");
+      }
+    } catch {
+      setRuleError("Network error while updating alert rule.");
     }
   }
 
   async function handleDeleteRule(id: string) {
-    const response = await fetch(`/api/v1/alerts/${id}`, {
-      method: "DELETE",
-    });
-    if (response.ok) {
-      setRules((prev) => prev.filter((item) => item.id !== id));
+    setRuleError(null);
+    try {
+      const response = await fetch(`/api/v1/alerts/${id}`, {
+        method: "DELETE",
+      });
+      if (response.ok) {
+        setRules((prev) => prev.filter((item) => item.id !== id));
+      } else {
+        setRuleError("Unable to delete alert rule.");
+      }
+    } catch {
+      setRuleError("Network error while deleting alert rule.");
     }
   }
 

@@ -96,10 +96,11 @@ export function IssueDetailClient({
         return;
       }
 
+      const updatedIssue = data.issue;
       setIssue((prev) => ({
         ...prev,
-        status: data.issue!.status,
-        severity: data.issue!.severity,
+        status: updatedIssue.status,
+        severity: updatedIssue.severity,
       }));
       router.refresh();
     } finally {

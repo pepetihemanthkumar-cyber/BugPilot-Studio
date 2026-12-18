@@ -55,7 +55,8 @@ export function ProjectsClient({
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   async function refreshProjects() {
-    const response = await fetch("/api/v1/projects");
+    try {
+      const response = await fetch("/api/v1/projects");
     if (!response.ok) return;
     const data = (await response.json()) as {
       projects?: Array<{
@@ -91,6 +92,9 @@ export function ProjectsClient({
           activeKeyCount: p._count.sdkKeys,
         })),
       );
+    }
+    } catch {
+      setErrorMessage("Network error while refreshing projects.");
     }
   }
 

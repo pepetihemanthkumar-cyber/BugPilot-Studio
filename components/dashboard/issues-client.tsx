@@ -94,6 +94,8 @@ export function IssuesClient({
       };
       setIssues(data.issues);
       setPagination(data.pagination);
+    } catch {
+      // Preserve current list on transient network failure
     } finally {
       setLoading(false);
     }
