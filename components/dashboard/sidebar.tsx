@@ -99,6 +99,7 @@ export function Sidebar({
               <Link
                 key={item.href}
                 href={item.href}
+                prefetch={true}
                 onClick={onNavigate}
                 className={`flex items-center gap-3 border px-4 py-3 font-mono text-[11px] uppercase tracking-[0.22em] transition-colors ${
                   isActive
