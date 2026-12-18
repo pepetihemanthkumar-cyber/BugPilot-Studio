@@ -54,7 +54,7 @@ const SIDEBAR_LABELS = [
   { label: "SETTINGS", route: "/dashboard/settings" },
 ] as const;
 
-const SPEED_OPTIONS = [0.75, 1, 1.5, 2] as const;
+const SPEED_OPTIONS = [0.5, 0.75, 1, 1.25, 1.5, 2] as const;
 
 function pickPreferredNarratorVoice(
   voices: SpeechSynthesisVoice[],
@@ -222,7 +222,7 @@ export function PageGuideSimulator({
   const [script, setScript] = useState<WalkthroughScript>(guide.simulation);
   const [sceneIndex, setSceneIndex] = useState(0);
   const [isPlaying, setIsPlaying] = useState(true);
-  const [speedIndex, setSpeedIndex] = useState(1); // 1x
+  const [speedIndex, setSpeedIndex] = useState(2); // 1x default like YouTube
   const [voiceEnabled, setVoiceEnabled] = useState(true);
   const [availableVoices, setAvailableVoices] = useState<SpeechSynthesisVoice[]>([]);
   const [selectedVoiceUri, setSelectedVoiceUri] = useState<string>("");
@@ -293,7 +293,7 @@ export function PageGuideSimulator({
       if (chosen) {
         utterance.voice = chosen;
       }
-      utterance.rate = Math.min(1.4, Math.max(0.8, speed));
+      utterance.rate = Math.min(2, Math.max(0.5, speed));
       utterance.pitch = 1.0;
       utterance.volume = 0.9;
       window.speechSynthesis.speak(utterance);
@@ -313,7 +313,8 @@ export function PageGuideSimulator({
 
     speakCaption(currentScene.caption);
 
-    const effectiveDuration = Math.max(900, Math.round(currentScene.durationMs / speed));
+    const baseMs = Math.max(4200, Math.round(currentScene.durationMs * 1.7));
+    const effectiveDuration = Math.max(1500, Math.round(baseMs / speed));
     const text = currentScene.inputText ?? "";
     let typeInterval: number | undefined;
 
@@ -383,9 +384,12 @@ export function PageGuideSimulator({
   }, [sceneFraction, sceneIndex, scenes.length]);
 
   const totalDurationSec = useMemo(() => {
-    const ms = scenes.reduce((sum, s) => sum + s.durationMs, 0);
-    return Math.max(1, Math.round(ms / 1000));
-  }, [scenes]);
+    const ms = scenes.reduce(
+      (sum, s) => sum + Math.max(4200, Math.round(s.durationMs * 1.7)),
+      0,
+    );
+    return Math.max(1, Math.round(ms / (1000 * speed)));
+  }, [scenes, speed]);
 
   const elapsedSec = Math.round((totalProgressPercent / 100) * totalDurationSec);
 
