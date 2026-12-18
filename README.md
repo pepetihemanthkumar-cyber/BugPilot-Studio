@@ -48,3 +48,7 @@ Full-stack error intelligence, live API/URL testing, codebase scanning, and AI r
 
 - **SDK Keys (`bp_live_...`)**: Rotate any key from **Projects → SDK Keys** or via `POST /api/v1/projects/[id]/keys/[keyId]/rotate` (atomically revokes the old key, issues a replacement, and records an `sdk_key.rotated` audit log).
 - **External Keys (`LLM_API_KEY`, GitHub PATs, Webhook Secrets)**: Rotate exposed credentials in your provider console, update `.env` and Vercel Environment Variables, and verify via **API Key Health Check** (`/api/v1/api-keys/diagnose`).
+
+## Documentation & Architecture
+
+- See [PROJECT_OVERVIEW.md](./PROJECT_OVERVIEW.md) for the complete architecture, 49-route structure, API security controls (`x-request-id` correlation, HMAC webhook verification, `bugpilot/fix-<shortIssueId>-<shortPatchId>` PR automation), and Free-tier defaults (`500` projects, `10,000,000` monthly events, `365`-day retention, AI triage enabled).
