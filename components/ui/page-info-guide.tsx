@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { usePathname } from "next/navigation";
 import { PageGuideSimulator } from "@/components/ui/page-guide-simulator";
 import { getPageGuide, type SimulationScene } from "@/lib/page-guides";
@@ -118,24 +119,30 @@ function PageInfoGuideController({
         </span>
       </button>
 
-      {open ? (
-        <>
-          <div
-            className="fixed inset-0 z-40 bg-black/70 backdrop-blur-xs"
-            onClick={() => setOpen(false)}
-            aria-hidden="true"
-          />
-          <PageGuideSimulator
-            guide={guide}
-            pathname={pathname}
-            onClose={() => setOpen(false)}
-            onHighlightRealElement={(scene) => {
-              setOpen(false);
-              window.setTimeout(() => focusAndPulseRealElement(scene), 120);
-            }}
-          />
-        </>
-      ) : null}
+      {open && typeof document !== "undefined"
+        ? createPortal(
+            <div
+              data-page-guide-ui="true"
+              className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6"
+            >
+              <div
+                className="fixed inset-0 bg-black/75 backdrop-blur-xs"
+                onClick={() => setOpen(false)}
+                aria-hidden="true"
+              />
+              <PageGuideSimulator
+                guide={guide}
+                pathname={pathname}
+                onClose={() => setOpen(false)}
+                onHighlightRealElement={(scene) => {
+                  setOpen(false);
+                  window.setTimeout(() => focusAndPulseRealElement(scene), 120);
+                }}
+              />
+            </div>,
+            document.body,
+          )
+        : null}
     </div>
   );
 }

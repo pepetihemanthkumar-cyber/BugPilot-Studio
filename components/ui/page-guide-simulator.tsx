@@ -506,7 +506,7 @@ export function PageGuideSimulator({
     <div
       role="dialog"
       aria-label={script.title}
-      className="fixed inset-4 z-50 mx-auto my-auto flex max-h-[90vh] max-w-5xl flex-col overflow-hidden border border-white/35 bg-black text-white shadow-[0_30px_90px_rgba(0,0,0,0.98)]"
+      className="relative z-10 flex max-h-[90vh] w-full max-w-5xl flex-col overflow-hidden border border-white/35 bg-black text-white shadow-[0_30px_90px_rgba(0,0,0,0.98)]"
     >
       {/* Modal Header */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/20 bg-black px-5 py-3.5">
