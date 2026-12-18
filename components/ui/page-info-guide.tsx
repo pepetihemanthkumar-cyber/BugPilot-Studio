@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { usePathname } from "next/navigation";
 import {
   Activity,
+  ArrowDown,
   Bell,
   Bug,
   CheckCircle2,
@@ -11,15 +12,20 @@ import {
   FlaskConical,
   FolderGit2,
   Globe,
+  Pause,
+  Play,
   PlayCircle,
   RotateCcw,
   ScrollText,
   Settings,
   ShieldCheck,
+  SkipForward,
   Sparkles,
   Tag,
   Terminal,
   Users,
+  Volume2,
+  VolumeX,
   X,
 } from "lucide-react";
 import { getPageGuide, type PageGuideIconKey } from "@/lib/page-guides";
@@ -125,17 +131,58 @@ function PageInfoGuidePanel({
   placement: "inline" | "floating";
 }) {
   const [open, setOpen] = useState(false);
+  const [activeStepIndex, setActiveStepIndex] = useState(0);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [voiceEnabled, setVoiceEnabled] = useState(true);
   const containerRef = useRef<HTMLDivElement | null>(null);
 
   const guide = getPageGuide(pathname);
   const storageKey = `bugpilot:page-guide-ack:${guide.routeKey}`;
   const [acknowledged, setAcknowledged] = useGuideAcknowledged(storageKey);
 
+  const stopSpeech = useCallback(() => {
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+    }
+  }, []);
+
+  const speakStep = useCallback(
+    (stepIdx: number) => {
+      if (
+        typeof window === "undefined" ||
+        !("speechSynthesis" in window) ||
+        !voiceEnabled
+      ) {
+        return;
+      }
+
+      const step = guide.steps[stepIdx];
+      if (!step) return;
+
+      window.speechSynthesis.cancel();
+      const intro =
+        stepIdx === 0 ? `${guide.title}. ${guide.problemSolved} ` : "";
+      const utterance = new SpeechSynthesisUtterance(
+        `${intro}Step ${step.step}: ${step.title}. ${step.action} Result: ${step.outcome}`,
+      );
+      utterance.rate = 0.98;
+      utterance.pitch = 1.02;
+      utterance.volume = 0.9;
+      window.speechSynthesis.speak(utterance);
+    },
+    [guide.problemSolved, guide.steps, guide.title, voiceEnabled],
+  );
+
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      stopSpeech();
+      return;
+    }
 
     function handleKeyDown(event: KeyboardEvent) {
       if (event.key === "Escape") {
+        setIsPlaying(false);
+        stopSpeech();
         setOpen(false);
       }
     }
@@ -145,6 +192,8 @@ function PageInfoGuidePanel({
         containerRef.current &&
         !containerRef.current.contains(event.target as Node)
       ) {
+        setIsPlaying(false);
+        stopSpeech();
         setOpen(false);
       }
     }
@@ -155,16 +204,113 @@ function PageInfoGuidePanel({
       window.removeEventListener("keydown", handleKeyDown);
       document.removeEventListener("mousedown", handlePointerDown);
     };
-  }, [open]);
+  }, [open, stopSpeech]);
+
+  useEffect(() => {
+    if (!open || !isPlaying) return;
+
+    speakStep(activeStepIndex);
+
+    const timer = window.setTimeout(() => {
+      if (activeStepIndex < guide.steps.length - 1) {
+        setActiveStepIndex((prev) => prev + 1);
+      } else {
+        setIsPlaying(false);
+      }
+    }, 5500);
+
+    return () => window.clearTimeout(timer);
+  }, [activeStepIndex, guide.steps.length, isPlaying, open, speakStep]);
+
+  useEffect(() => {
+    return () => stopSpeech();
+  }, [stopSpeech]);
+
+  function handleToggleOpen() {
+    if (open) {
+      setIsPlaying(false);
+      stopSpeech();
+      setOpen(false);
+    } else {
+      setOpen(true);
+    }
+  }
+
+  function handlePlayPause() {
+    if (isPlaying) {
+      setIsPlaying(false);
+      stopSpeech();
+      return;
+    }
+
+    if (activeStepIndex >= guide.steps.length - 1) {
+      setActiveStepIndex(0);
+    }
+    setIsPlaying(true);
+  }
+
+  function handleReplay() {
+    stopSpeech();
+    setActiveStepIndex(0);
+    setIsPlaying(true);
+  }
+
+  function handleNextStep() {
+    stopSpeech();
+    const nextIdx = (activeStepIndex + 1) % guide.steps.length;
+    setActiveStepIndex(nextIdx);
+    if (voiceEnabled && !isPlaying) {
+      speakStep(nextIdx);
+    }
+  }
+
+  function handleToggleVoice() {
+    const next = !voiceEnabled;
+    setVoiceEnabled(next);
+    if (!next) {
+      stopSpeech();
+    } else if (isPlaying) {
+      // Speak current step immediately when re-enabled during playback
+      if (typeof window !== "undefined" && "speechSynthesis" in window) {
+        const step = guide.steps[activeStepIndex];
+        if (step) {
+          window.speechSynthesis.cancel();
+          const utterance = new SpeechSynthesisUtterance(
+            `Step ${step.step}: ${step.title}. ${step.action} Result: ${step.outcome}`,
+          );
+          utterance.rate = 0.98;
+          utterance.pitch = 1.02;
+          utterance.volume = 0.9;
+          window.speechSynthesis.speak(utterance);
+        }
+      }
+    }
+  }
+
+  function handleSelectStep(idx: number) {
+    stopSpeech();
+    setActiveStepIndex(idx);
+    if (!isPlaying && voiceEnabled) {
+      speakStep(idx);
+    }
+  }
 
   function handleAcknowledge() {
     setAcknowledged(true);
+    setIsPlaying(false);
+    stopSpeech();
     setOpen(false);
   }
 
   function handleResetAck() {
     setAcknowledged(false);
   }
+
+  const currentStep = guide.steps[activeStepIndex] ?? guide.steps[0];
+  const progressPercent =
+    guide.steps.length > 0
+      ? Math.round(((activeStepIndex + 1) / guide.steps.length) * 100)
+      : 100;
 
   const wrapperClass =
     placement === "floating"
@@ -178,7 +324,7 @@ function PageInfoGuidePanel({
         aria-expanded={open}
         aria-label={`Page guide for ${guide.title}`}
         title={`How to use: ${guide.title}`}
-        onClick={() => setOpen((prev) => !prev)}
+        onClick={handleToggleOpen}
         className="group relative flex h-8 w-8 items-center justify-center rounded-full border border-red-400 bg-red-600 text-white shadow-md transition-all hover:scale-105 hover:bg-red-500 active:scale-95"
       >
         <span className="font-mono text-sm font-bold leading-none" aria-hidden="true">
@@ -190,7 +336,7 @@ function PageInfoGuidePanel({
         <div
           role="dialog"
           aria-label={guide.title}
-          className="fixed right-4 top-16 z-50 w-[calc(100vw-2rem)] max-w-md max-h-[82vh] overflow-y-auto border border-white/30 bg-black p-5 text-left text-white shadow-[0_24px_64px_rgba(0,0,0,0.98)] sm:right-6"
+          className="fixed right-4 top-16 z-50 w-[calc(100vw-2rem)] max-w-lg max-h-[84vh] overflow-y-auto border border-white/30 bg-black p-5 text-left text-white shadow-[0_24px_64px_rgba(0,0,0,0.98)] sm:right-6"
         >
           <div className="flex items-start justify-between gap-3 border-b border-white/20 pb-3.5">
             <div>
@@ -210,49 +356,201 @@ function PageInfoGuidePanel({
             <button
               type="button"
               aria-label="Close page guide"
-              onClick={() => setOpen(false)}
+              onClick={() => {
+                setIsPlaying(false);
+                stopSpeech();
+                setOpen(false);
+              }}
               className="flex h-8 w-8 shrink-0 items-center justify-center border border-white/30 bg-black text-white transition-colors hover:border-white hover:bg-white/10"
             >
               <X className="h-4 w-4" aria-hidden="true" />
             </button>
           </div>
 
-          <div className="mt-3.5 border border-white/20 bg-black p-3.5">
-            <p className="font-mono text-[10px] uppercase tracking-[0.24em] text-white">
-              What This Page Does
-            </p>
-            <p className="mt-1.5 text-sm leading-relaxed text-white">
-              {guide.summary}
-            </p>
+          <div className="mt-3.5 grid gap-2.5 sm:grid-cols-2">
+            <div className="border border-white/20 bg-black p-3">
+              <p className="font-mono text-[10px] font-semibold uppercase tracking-[0.22em] text-white">
+                What This Page Does
+              </p>
+              <p className="mt-1.5 text-xs leading-relaxed text-white">
+                {guide.summary}
+              </p>
+            </div>
+            <div className="border border-white/20 bg-black p-3">
+              <p className="font-mono text-[10px] font-semibold uppercase tracking-[0.22em] text-white">
+                Problem It Solves
+              </p>
+              <p className="mt-1.5 text-xs leading-relaxed text-white">
+                {guide.problemSolved}
+              </p>
+            </div>
           </div>
+
+          {currentStep ? (
+            <div className="mt-4 border border-white/40 bg-black p-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/20 pb-2.5">
+                <div className="flex items-center gap-2">
+                  <span
+                    className={`h-2 w-2 rounded-full ${
+                      isPlaying ? "bg-red-500 animate-ping" : "bg-white"
+                    }`}
+                    aria-hidden="true"
+                  />
+                  <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.2em] text-white">
+                    Visual Walkthrough • Step {currentStep.step} / {guide.steps.length}
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={handlePlayPause}
+                    className="inline-flex items-center gap-1 border border-white/50 bg-black px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.16em] text-white hover:bg-white hover:text-black"
+                  >
+                    {isPlaying ? (
+                      <>
+                        <Pause className="h-3 w-3" aria-hidden="true" />
+                        <span>Pause</span>
+                      </>
+                    ) : (
+                      <>
+                        <Play className="h-3 w-3" aria-hidden="true" />
+                        <span>Play</span>
+                      </>
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleNextStep}
+                    aria-label="Next step"
+                    title="Next step"
+                    className="flex h-6 w-6 items-center justify-center border border-white/35 bg-black text-white hover:bg-white hover:text-black"
+                  >
+                    <SkipForward className="h-3 w-3" aria-hidden="true" />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleReplay}
+                    aria-label="Replay walkthrough"
+                    title="Replay from Step 1"
+                    className="flex h-6 w-6 items-center justify-center border border-white/35 bg-black text-white hover:bg-white hover:text-black"
+                  >
+                    <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleToggleVoice}
+                    aria-label={voiceEnabled ? "Mute voice narration" : "Enable voice narration"}
+                    title={voiceEnabled ? "Voice On" : "Voice Muted"}
+                    className="inline-flex items-center gap-1 border border-white/35 bg-black px-2 py-1 font-mono text-[10px] uppercase tracking-[0.14em] text-white hover:bg-white hover:text-black"
+                  >
+                    {voiceEnabled ? (
+                      <>
+                        <Volume2 className="h-3 w-3" aria-hidden="true" />
+                        <span>Voice</span>
+                      </>
+                    ) : (
+                      <>
+                        <VolumeX className="h-3 w-3" aria-hidden="true" />
+                        <span>Muted</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              <div className="mt-2.5 h-1.5 w-full overflow-hidden border border-white/25 bg-black">
+                <div
+                  className="h-full bg-white transition-all duration-300"
+                  style={{ width: `${progressPercent}%` }}
+                />
+              </div>
+
+              <div className="mt-3 space-y-2 border border-white/25 bg-black p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="flex h-6 w-6 items-center justify-center rounded-full border border-white bg-black font-mono text-xs font-bold text-white">
+                      {currentStep.step}
+                    </span>
+                    <StepIcon icon={currentStep.icon} />
+                    <span className="text-sm font-semibold text-white">
+                      {currentStep.title}
+                    </span>
+                  </div>
+                  <span className="border border-white/30 px-2 py-0.5 font-mono text-[9px] uppercase tracking-[0.18em] text-white">
+                    {isPlaying ? "Playing" : "Preview"}
+                  </span>
+                </div>
+
+                <div
+                  className={`border p-2.5 transition-colors ${
+                    isPlaying ? "border-white bg-black" : "border-white/30 bg-black"
+                  }`}
+                >
+                  <p className="font-mono text-[10px] uppercase tracking-[0.18em] text-white">
+                    Action
+                  </p>
+                  <p className="mt-1 text-xs leading-relaxed text-white">
+                    {currentStep.action}
+                  </p>
+                </div>
+
+                <div className="flex justify-center">
+                  <ArrowDown className="h-3.5 w-3.5 text-white" aria-hidden="true" />
+                </div>
+
+                <div className="border border-white/30 bg-black p-2.5">
+                  <p className="font-mono text-[10px] uppercase tracking-[0.18em] text-white">
+                    Live Result
+                  </p>
+                  <p className="mt-1 font-mono text-xs text-white">
+                    {currentStep.outcome}
+                  </p>
+                </div>
+              </div>
+            </div>
+          ) : null}
 
           <div className="mt-4">
             <p className="font-mono text-[11px] font-semibold uppercase tracking-[0.22em] text-white">
-              How To Use This Page (Step by Step)
+              How To Use This Page (Click Any Step)
             </p>
-            <ol className="mt-2.5 space-y-2.5">
-              {guide.steps.map((step) => (
-                <li
-                  key={step.step}
-                  className="border border-white/25 bg-black p-3.5"
-                >
-                  <div className="flex items-center gap-2">
-                    <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-white/60 bg-black font-mono text-xs font-semibold text-white">
-                      {step.step}
-                    </span>
-                    <StepIcon icon={step.icon} />
-                    <span className="text-sm font-semibold text-white">
-                      Step {step.step}: {step.title}
-                    </span>
-                  </div>
-                  <p className="mt-2 text-xs leading-relaxed text-white">
-                    {step.action}
-                  </p>
-                  <p className="mt-1.5 border-t border-white/15 pt-1.5 font-mono text-[11px] text-white">
-                    Result: {step.outcome}
-                  </p>
-                </li>
-              ))}
+            <ol className="mt-2.5 space-y-2">
+              {guide.steps.map((step, idx) => {
+                const isActive = idx === activeStepIndex;
+                return (
+                  <li key={step.step}>
+                    <button
+                      type="button"
+                      onClick={() => handleSelectStep(idx)}
+                      className={`w-full border bg-black p-3 text-left transition-colors ${
+                        isActive
+                          ? "border-white"
+                          : "border-white/25 hover:border-white/60"
+                      }`}
+                    >
+                      <div className="flex items-center gap-2">
+                        <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-white/70 bg-black font-mono text-xs font-semibold text-white">
+                          {step.step}
+                        </span>
+                        <StepIcon icon={step.icon} />
+                        <span className="text-sm font-semibold text-white">
+                          Step {step.step}: {step.title}
+                        </span>
+                      </div>
+                      <p className="mt-1.5 text-xs leading-relaxed text-white">
+                        {step.action}
+                      </p>
+                      <p className="mt-1.5 border-t border-white/15 pt-1.5 font-mono text-[11px] text-white">
+                        Result: {step.outcome}
+                      </p>
+                    </button>
+                  </li>
+                );
+              })}
             </ol>
           </div>
 

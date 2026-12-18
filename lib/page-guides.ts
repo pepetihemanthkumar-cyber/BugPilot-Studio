@@ -28,9 +28,14 @@ export interface PageGuide {
   title: string;
   badge: string;
   summary: string;
+  problemSolved?: string;
   steps: PageGuideStep[];
   useCases: string[];
   proTip: string;
+}
+
+export interface ResolvedPageGuide extends PageGuide {
+  problemSolved: string;
 }
 
 const DEFAULT_GUIDE: PageGuide = {
@@ -697,22 +702,49 @@ const PAGE_GUIDES: Record<string, PageGuide> = {
   },
 };
 
-export function getPageGuide(pathname: string): PageGuide {
+const PROBLEM_SOLVED_BY_ROUTE: Record<string, string> = {
+  "/": "Eliminates juggling separate tools for error tracking, code scanning, API probing, and AI debugging.",
+  "/login": "Prevents unauthorized workspace access while keeping invite links (?next=...) intact across login.",
+  "/register": "Removes paid paywalls so any developer can spin up a full observability workspace for free.",
+  "/invitations/[token]": "Stops broken invite flows by preserving your token through sign-in or registration.",
+  "/dashboard": "Solves blind spots across services by surfacing live project, issue, and event counts in one view.",
+  "/dashboard/test-lab": "Stops guesswork when a URL, API, or GitHub repo fails by showing exact status, latency, headers, and code risks.",
+  "/dashboard/projects": "Prevents mixed telemetry across apps by isolating SDK keys, repos, and issues per project.",
+  "/dashboard/projects/[id]": "Solves leaked-key risks and unreviewed commits via one-click key rotation and diff-aware scanning.",
+  "/dashboard/issues": "Eliminates alert fatigue by deduplicating noisy duplicate exceptions into prioritized issues.",
+  "/dashboard/issues/[id]": "Cuts manual debugging hours by correlating logs, spans, and code findings into an AI patch and PR.",
+  "/dashboard/logs": "Stops digging through raw server files by providing searchable, secret-redacted structured logs.",
+  "/dashboard/performance": "Catches slow endpoints and database bottlenecks before users notice sluggish pages.",
+  "/dashboard/api-monitoring": "Prevents silent API downtime by verifying endpoint status codes and response times on demand.",
+  "/dashboard/session-replay": "Eliminates 'cannot reproduce' UI bugs by showing the exact user actions before an error.",
+  "/dashboard/regression-testing": "Prevents fixed bugs from returning after deploys with repeatable live HTTP checks.",
+  "/dashboard/releases": "Pinpoints which exact version or commit introduced a new spike in production errors.",
+  "/dashboard/alerts": "Ensures critical failures reach Slack, Discord, or webhooks immediately with signed payloads.",
+  "/dashboard/team": "Prevents accidental production changes by enforcing least-privilege RBAC roles per member.",
+  "/dashboard/settings": "Solves mysterious 401/403/429 API key errors by diagnosing the exact failing layer without exposing secrets.",
+  default: "Unifies error detection, code scanning, live probing, and AI fix generation in one workspace.",
+};
+
+export function getPageGuide(pathname: string): ResolvedPageGuide {
   const normalized = pathname.split("?")[0]?.replace(/\/+$/, "") || "/";
 
+  let base: PageGuide = DEFAULT_GUIDE;
   if (PAGE_GUIDES[normalized]) {
-    return PAGE_GUIDES[normalized];
+    base = PAGE_GUIDES[normalized];
+  } else if (normalized.startsWith("/dashboard/projects/")) {
+    base = PAGE_GUIDES["/dashboard/projects/[id]"] ?? DEFAULT_GUIDE;
+  } else if (normalized.startsWith("/dashboard/issues/")) {
+    base = PAGE_GUIDES["/dashboard/issues/[id]"] ?? DEFAULT_GUIDE;
+  } else if (normalized.startsWith("/invitations/")) {
+    base = PAGE_GUIDES["/invitations/[token]"] ?? DEFAULT_GUIDE;
   }
 
-  if (normalized.startsWith("/dashboard/projects/")) {
-    return PAGE_GUIDES["/dashboard/projects/[id]"] ?? DEFAULT_GUIDE;
-  }
-  if (normalized.startsWith("/dashboard/issues/")) {
-    return PAGE_GUIDES["/dashboard/issues/[id]"] ?? DEFAULT_GUIDE;
-  }
-  if (normalized.startsWith("/invitations/")) {
-    return PAGE_GUIDES["/invitations/[token]"] ?? DEFAULT_GUIDE;
-  }
-
-  return DEFAULT_GUIDE;
+  return {
+    ...base,
+    problemSolved:
+      base.problemSolved ??
+      PROBLEM_SOLVED_BY_ROUTE[base.routeKey] ??
+      PROBLEM_SOLVED_BY_ROUTE.default ??
+      "Unifies error detection and AI debugging.",
+  };
 }
