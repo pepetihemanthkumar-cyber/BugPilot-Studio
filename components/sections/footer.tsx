@@ -12,9 +12,6 @@ export function Footer() {
           aria-label="Footer navigation"
           className="flex items-center gap-6 font-mono text-[11px] uppercase tracking-[0.25em] text-[var(--text-silver)]"
         >
-          <a href="#pricing" className="transition-colors hover:text-white">
-            Pricing
-          </a>
           <Link href="/login" className="transition-colors hover:text-white">
             Login
           </Link>

@@ -44,12 +44,6 @@ export function FloatingMobileNav() {
         >
           Features
         </a>
-        <a
-          href="#pricing"
-          className="px-3 py-2 font-mono text-[10px] uppercase tracking-[0.2em] text-[var(--text-silver)]"
-        >
-          Pricing
-        </a>
         <Link
           href="/login"
           className="px-3 py-2 font-mono text-[10px] uppercase tracking-[0.2em] text-[var(--text-silver)]"

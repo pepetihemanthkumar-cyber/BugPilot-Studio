@@ -146,6 +146,23 @@ export function ProjectDetailClient({
   const [disconnectingGh, setDisconnectingGh] = useState(false);
   const [ghError, setGhError] = useState<string | null>(null);
 
+  const [diagKeyType, setDiagKeyType] = useState<"sdk" | "llm" | "github">(
+    "sdk",
+  );
+  const [diagApiKey, setDiagApiKey] = useState("");
+  const [diagnosingKey, setDiagnosingKey] = useState(false);
+  const [diagResult, setDiagResult] = useState<{
+    healthy: boolean;
+    keyType: "sdk" | "llm" | "github";
+    maskedKey: string;
+    status: string;
+    failureLayer: string | null;
+    latencyMs: number;
+    details: string;
+    recommendedFix: string;
+    error?: string;
+  } | null>(null);
+
   async function handleSaveProject(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setSavingProject(true);
@@ -500,6 +517,76 @@ try {
       }));
     } finally {
       setAnalyzingIssueId(null);
+    }
+  }
+
+  async function handleDiagnoseKey(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!diagApiKey.trim()) return;
+    setDiagnosingKey(true);
+    setDiagResult(null);
+
+    try {
+      const response = await fetch("/api/v1/api-keys/diagnose", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          keyType: diagKeyType,
+          projectId: project.id,
+          apiKey: diagApiKey.trim(),
+        }),
+      });
+      const data = (await response.json()) as {
+        healthy?: boolean;
+        keyType?: "sdk" | "llm" | "github";
+        maskedKey?: string;
+        status?: string;
+        failureLayer?: string | null;
+        latencyMs?: number;
+        details?: string;
+        recommendedFix?: string;
+        error?: string;
+      };
+
+      if (!response.ok || !data.status) {
+        setDiagResult({
+          healthy: false,
+          keyType: diagKeyType,
+          maskedKey: "[REDACTED]",
+          status: "error",
+          failureLayer: "auth",
+          latencyMs: 0,
+          details: data.error ?? "Unable to diagnose API key.",
+          recommendedFix: "Check your permissions and try again.",
+          error: data.error ?? "Unable to diagnose API key.",
+        });
+        return;
+      }
+
+      setDiagResult({
+        healthy: Boolean(data.healthy),
+        keyType: data.keyType ?? diagKeyType,
+        maskedKey: data.maskedKey ?? "[REDACTED]",
+        status: data.status,
+        failureLayer: data.failureLayer ?? null,
+        latencyMs: data.latencyMs ?? 0,
+        details: data.details ?? "",
+        recommendedFix: data.recommendedFix ?? "",
+      });
+    } catch {
+      setDiagResult({
+        healthy: false,
+        keyType: diagKeyType,
+        maskedKey: "[REDACTED]",
+        status: "unreachable",
+        failureLayer: "network",
+        latencyMs: 0,
+        details: "Network error while contacting key diagnostics endpoint.",
+        recommendedFix: "Verify the BugPilot server is reachable and retry.",
+        error: "Network error while diagnosing API key.",
+      });
+    } finally {
+      setDiagnosingKey(false);
     }
   }
 
@@ -1081,6 +1168,105 @@ try {
           </div>
         ) : null}
       </section>
+
+      {canEdit ? (
+        <section className="frosted-glass p-6 sm:p-8">
+          <div className="border-b border-[var(--border-subtle)] pb-5">
+            <p className="font-mono text-[10px] uppercase tracking-[0.3em] text-[var(--text-silver)]">
+              Diagnostics
+            </p>
+            <h2 className="editorial-headline mt-2 text-2xl text-white">
+              API Key Health Check.
+            </h2>
+            <p className="mt-2 font-mono text-xs text-[var(--text-silver)]">
+              Verify an SDK, LLM, or GitHub key without storing or logging the raw secret.
+              If a key was ever exposed in code or logs, rotate it immediately.
+            </p>
+          </div>
+
+          <form
+            onSubmit={handleDiagnoseKey}
+            className="mt-6 flex flex-col gap-3 sm:flex-row sm:items-center"
+          >
+            <select
+              aria-label="Key type"
+              value={diagKeyType}
+              onChange={(event) =>
+                setDiagKeyType(event.target.value as "sdk" | "llm" | "github")
+              }
+              className="border border-[var(--border-subtle)] bg-[#080808] px-3.5 py-2.5 font-mono text-xs uppercase text-white focus:border-white/30 focus:outline-none sm:w-36"
+            >
+              <option value="sdk">SDK Key</option>
+              <option value="llm">LLM Key</option>
+              <option value="github">GitHub PAT</option>
+            </select>
+
+            <input
+              type="password"
+              required
+              value={diagApiKey}
+              onChange={(event) => setDiagApiKey(event.target.value)}
+              placeholder={
+                diagKeyType === "sdk"
+                  ? "Paste bp_live_... key to inspect"
+                  : diagKeyType === "llm"
+                    ? "Paste LLM API key to verify"
+                    : "Paste GitHub token (ghp_...) to verify"
+              }
+              className="flex-1 border border-[var(--border-subtle)] bg-white/[0.02] px-3.5 py-2.5 font-mono text-xs text-white placeholder:text-white/25 focus:border-white/30 focus:outline-none"
+            />
+
+            <button
+              type="submit"
+              disabled={diagnosingKey}
+              className="silver-button inline-flex shrink-0 items-center justify-center gap-2 px-5 py-3 text-[10px] font-medium disabled:opacity-60"
+            >
+              {diagnosingKey ? (
+                <>
+                  <Loader2
+                    className="h-3.5 w-3.5 animate-spin"
+                    aria-hidden="true"
+                  />
+                  <span>Checking</span>
+                </>
+              ) : (
+                <>
+                  <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Run Key Check</span>
+                </>
+              )}
+            </button>
+          </form>
+
+          {diagResult ? (
+            <div className="mt-4 space-y-2 border border-white/20 bg-white/[0.03] p-4 font-mono text-xs">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <span className="border border-white/25 px-2 py-0.5 text-[10px] uppercase text-white">
+                  {diagResult.healthy ? "HEALTHY" : "UNHEALTHY"}
+                </span>
+                <span className="text-white">
+                  Status: {diagResult.status}
+                </span>
+                {diagResult.failureLayer ? (
+                  <span className="text-[var(--text-silver)]">
+                    Layer: {diagResult.failureLayer}
+                  </span>
+                ) : null}
+                <span className="text-white/55">
+                  Key: {diagResult.maskedKey}
+                </span>
+                <span className="text-white/55">
+                  Latency: {diagResult.latencyMs}ms
+                </span>
+              </div>
+              <p className="text-[var(--text-silver)]">{diagResult.details}</p>
+              <p className="text-white/80">
+                Recommended Fix: {diagResult.recommendedFix}
+              </p>
+            </div>
+          ) : null}
+        </section>
+      ) : null}
 
       {canEdit ? (
         <section className="frosted-glass p-6 sm:p-8">

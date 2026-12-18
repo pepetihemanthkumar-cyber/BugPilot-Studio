@@ -29,14 +29,18 @@ export function handleApiAuthError(
   error: unknown,
   fallbackMessage: string,
 ): NextResponse {
+  const requestId = crypto.randomUUID();
   if (error instanceof AuthError) {
     return NextResponse.json(
-      { error: error.message, code: error.code },
-      { status: error.status },
+      { error: error.message, code: error.code, requestId },
+      { status: error.status, headers: { "x-request-id": requestId } },
     );
   }
-  console.error(fallbackMessage, error);
-  return NextResponse.json({ error: fallbackMessage }, { status: 500 });
+  console.error(`[${requestId}] ${fallbackMessage}`, error);
+  return NextResponse.json(
+    { error: fallbackMessage, requestId },
+    { status: 500, headers: { "x-request-id": requestId } },
+  );
 }
 
 /**

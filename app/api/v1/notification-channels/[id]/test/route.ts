@@ -5,6 +5,7 @@ import { handleApiAuthError } from "@/lib/auth/project-access";
 import { decryptSecret } from "@/lib/security/crypto";
 import { recordAuditLog } from "@/lib/security/audit";
 import { redactSensitiveData } from "@/lib/ingest/redact";
+import { signBugPilotWebhook } from "@/lib/security/webhook-signature";
 
 interface RouteContext {
   params: Promise<{ id: string }>;
@@ -57,11 +58,18 @@ export async function POST(
               sentAt: new Date().toISOString(),
             };
 
+    const bodyStr = JSON.stringify(payload);
+    const { headerValue, timestamp } = signBugPilotWebhook(bodyStr);
+
     try {
       const response = await fetch(targetUrl, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
+        headers: {
+          "Content-Type": "application/json",
+          "X-BugPilot-Signature": headerValue,
+          "X-BugPilot-Timestamp": timestamp,
+        },
+        body: bodyStr,
         signal: AbortSignal.timeout(5000),
       });
 

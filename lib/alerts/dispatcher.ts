@@ -5,6 +5,7 @@ import type {
 } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { decryptSecret } from "@/lib/security/crypto";
+import { signBugPilotWebhook } from "@/lib/security/webhook-signature";
 
 export interface AlertDispatchContext {
   projectId: string;
@@ -104,11 +105,17 @@ export async function evaluateAndDispatchAlerts(
     try {
       const targetUrl = decryptSecret(rule.channel.encryptedUrl);
       const payload = buildWebhookPayload(rule.channel.type, rule.name, ctx);
+      const bodyStr = JSON.stringify(payload);
+      const { headerValue, timestamp } = signBugPilotWebhook(bodyStr);
 
       const response = await fetch(targetUrl, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
+        headers: {
+          "Content-Type": "application/json",
+          "X-BugPilot-Signature": headerValue,
+          "X-BugPilot-Timestamp": timestamp,
+        },
+        body: bodyStr,
         signal: AbortSignal.timeout(5000),
       });
 
