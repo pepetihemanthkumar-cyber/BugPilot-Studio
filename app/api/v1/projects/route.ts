@@ -128,7 +128,7 @@ export async function POST(request: Request): Promise<NextResponse> {
     if (activeProjectCount >= orgWithPlan.plan.maxProjects) {
       return NextResponse.json(
         {
-          error: `Your ${orgWithPlan.plan.name} plan allows up to ${orgWithPlan.plan.maxProjects} active projects. Archive an existing project or upgrade your plan.`,
+          error: `Your ${orgWithPlan.plan.name} workspace allows up to ${orgWithPlan.plan.maxProjects} active projects. Archive an existing project to create a new one.`,
           code: "PLAN_LIMIT_REACHED",
         },
         { status: 403 },

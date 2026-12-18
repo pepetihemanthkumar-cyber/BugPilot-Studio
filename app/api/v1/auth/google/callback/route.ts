@@ -189,9 +189,9 @@ export async function GET(request: Request): Promise<NextResponse> {
             data: {
               slug: "free",
               name: "Free",
-              maxProjects: 100,
-              maxMonthlyEvents: 1000000,
-              retentionDays: 90,
+              maxProjects: 500,
+              maxMonthlyEvents: 10000000,
+              retentionDays: 365,
               aiAnalysisEnabled: true,
               priceMonthlyCents: 0,
               isActive: true,
