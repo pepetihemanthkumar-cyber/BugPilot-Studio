@@ -2,9 +2,9 @@
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { usePathname } from "next/navigation";
+import { motion } from "framer-motion";
 import {
   Activity,
-  ArrowDown,
   Bell,
   Bug,
   CheckCircle2,
@@ -12,6 +12,7 @@ import {
   FlaskConical,
   FolderGit2,
   Globe,
+  MousePointer2,
   Pause,
   Play,
   PlayCircle,
@@ -28,7 +29,11 @@ import {
   VolumeX,
   X,
 } from "lucide-react";
-import { getPageGuide, type PageGuideIconKey } from "@/lib/page-guides";
+import {
+  getPageGuide,
+  type PageGuideIconKey,
+  type ResolvedPageGuideStep,
+} from "@/lib/page-guides";
 
 interface PageInfoGuideProps {
   placement?: "inline" | "floating";
@@ -102,6 +107,151 @@ function useGuideAcknowledged(storageKey: string): [boolean, (next: boolean) => 
   };
 
   return [localOverride ?? acknowledged, setAck];
+}
+
+function AnimatedWalkthroughScreen({
+  step,
+  isPlaying,
+}: {
+  step: ResolvedPageGuideStep;
+  isPlaying: boolean;
+}) {
+  const fullText = step.demo.typedText;
+  const [typedCount, setTypedCount] = useState(fullText.length);
+  const [phase, setPhase] = useState<"typing" | "clicking" | "result">("result");
+
+  useEffect(() => {
+    if (!isPlaying) {
+      return;
+    }
+
+    let charIdx = 0;
+    const typeInterval = window.setInterval(() => {
+      charIdx += 1;
+      if (charIdx <= fullText.length) {
+        setTypedCount(charIdx);
+        setPhase("typing");
+      } else {
+        window.clearInterval(typeInterval);
+      }
+    }, Math.max(24, Math.min(55, Math.floor(1500 / Math.max(1, fullText.length)))));
+
+    const clickTimer = window.setTimeout(() => {
+      setTypedCount(fullText.length);
+      setPhase("clicking");
+    }, 1650);
+
+    const resultTimer = window.setTimeout(() => {
+      setPhase("result");
+    }, 2450);
+
+    return () => {
+      window.clearInterval(typeInterval);
+      window.clearTimeout(clickTimer);
+      window.clearTimeout(resultTimer);
+    };
+  }, [fullText, isPlaying]);
+
+  const displayedText = isPlaying ? fullText.slice(0, typedCount) : fullText;
+  const showResult = !isPlaying || phase === "result";
+  const cursorAtButton = isPlaying && phase !== "typing";
+
+  return (
+    <div className="relative mt-3 overflow-hidden border border-white/35 bg-black p-3">
+      {/* Mini Window Chrome */}
+      <div className="flex items-center justify-between border-b border-white/20 pb-2">
+        <div className="flex items-center gap-1.5">
+          <span className="h-2 w-2 rounded-full bg-white/40" />
+          <span className="h-2 w-2 rounded-full bg-white/40" />
+          <span className="h-2 w-2 rounded-full bg-white/40" />
+          <span className="ml-1.5 font-mono text-[10px] uppercase tracking-[0.18em] text-white">
+            {step.demo.screenTitle}
+          </span>
+        </div>
+        <span className="border border-white/30 px-1.5 py-0.5 font-mono text-[9px] uppercase tracking-[0.16em] text-white">
+          {isPlaying ? "SIMULATING" : "PREVIEW"}
+        </span>
+      </div>
+
+      {/* Simulated Interactive Screen */}
+      <div className="relative mt-3 space-y-2.5">
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+          <div className="flex-1 border border-white/30 bg-black px-2.5 py-2">
+            <p className="font-mono text-[9px] uppercase tracking-[0.18em] text-white/75">
+              {step.demo.fieldLabel}
+            </p>
+            <p className="mt-1 truncate font-mono text-xs text-white">
+              {displayedText}
+              {isPlaying && phase === "typing" ? (
+                <span className="ml-0.5 inline-block h-3.5 w-1.5 bg-white align-middle animate-pulse" />
+              ) : null}
+            </p>
+          </div>
+
+          <motion.div
+            animate={{
+              scale: phase === "clicking" && isPlaying ? 0.92 : 1,
+              backgroundColor:
+                phase === "clicking" && isPlaying ? "#ffffff" : "#000000",
+              color: phase === "clicking" && isPlaying ? "#000000" : "#ffffff",
+            }}
+            transition={{ duration: 0.18 }}
+            className="relative shrink-0 border border-white px-3 py-2 text-center font-mono text-[10px] font-bold uppercase tracking-[0.18em]"
+          >
+            {step.demo.buttonText}
+            {phase === "clicking" && isPlaying ? (
+              <motion.span
+                initial={{ scale: 0.7, opacity: 0.9 }}
+                animate={{ scale: 1.55, opacity: 0 }}
+                transition={{ duration: 0.55 }}
+                className="pointer-events-none absolute inset-0 border border-red-500"
+              />
+            ) : null}
+          </motion.div>
+        </div>
+
+        {/* Simulated Output */}
+        <motion.div
+          initial={false}
+          animate={{
+            opacity: showResult ? 1 : 0.25,
+            y: showResult ? 0 : 4,
+          }}
+          transition={{ duration: 0.25 }}
+          className="border border-white/35 bg-black p-2.5"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="border border-white px-2 py-0.5 font-mono text-[10px] font-bold uppercase tracking-[0.16em] text-white">
+              {step.demo.resultBadge}
+            </span>
+            <span className="font-mono text-[10px] text-white/80">
+              Step {step.step} Complete
+            </span>
+          </div>
+          <p className="mt-1.5 font-mono text-[11px] text-white">
+            {step.demo.resultDetail}
+          </p>
+        </motion.div>
+
+        {/* Animated Red Pointer */}
+        {isPlaying ? (
+          <motion.div
+            aria-hidden="true"
+            initial={{ x: 40, y: 18, opacity: 0 }}
+            animate={
+              cursorAtButton
+                ? { x: 280, y: 26, opacity: 1 }
+                : { x: 96, y: 24, opacity: 1 }
+            }
+            transition={{ duration: 0.55, ease: "easeInOut" }}
+            className="pointer-events-none absolute left-0 top-0 z-10 hidden sm:block"
+          >
+            <MousePointer2 className="h-5 w-5 fill-red-600 text-white drop-shadow" />
+          </motion.div>
+        ) : null}
+      </div>
+    </div>
+  );
 }
 
 export function PageInfoGuide({ placement = "inline" }: PageInfoGuideProps) {
@@ -232,7 +382,9 @@ function PageInfoGuidePanel({
       stopSpeech();
       setOpen(false);
     } else {
+      setActiveStepIndex(0);
       setOpen(true);
+      setIsPlaying(true);
     }
   }
 
@@ -269,20 +421,17 @@ function PageInfoGuidePanel({
     setVoiceEnabled(next);
     if (!next) {
       stopSpeech();
-    } else if (isPlaying) {
-      // Speak current step immediately when re-enabled during playback
-      if (typeof window !== "undefined" && "speechSynthesis" in window) {
-        const step = guide.steps[activeStepIndex];
-        if (step) {
-          window.speechSynthesis.cancel();
-          const utterance = new SpeechSynthesisUtterance(
-            `Step ${step.step}: ${step.title}. ${step.action} Result: ${step.outcome}`,
-          );
-          utterance.rate = 0.98;
-          utterance.pitch = 1.02;
-          utterance.volume = 0.9;
-          window.speechSynthesis.speak(utterance);
-        }
+    } else if (isPlaying && typeof window !== "undefined" && "speechSynthesis" in window) {
+      const step = guide.steps[activeStepIndex];
+      if (step) {
+        window.speechSynthesis.cancel();
+        const utterance = new SpeechSynthesisUtterance(
+          `Step ${step.step}: ${step.title}. ${step.action} Result: ${step.outcome}`,
+        );
+        utterance.rate = 0.98;
+        utterance.pitch = 1.02;
+        utterance.volume = 0.9;
+        window.speechSynthesis.speak(utterance);
       }
     }
   }
@@ -387,7 +536,7 @@ function PageInfoGuidePanel({
           </div>
 
           {currentStep ? (
-            <div className="mt-4 border border-white/40 bg-black p-3.5">
+            <div className="mt-4 border border-white/45 bg-black p-3.5">
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/20 pb-2.5">
                 <div className="flex items-center gap-2">
                   <span
@@ -397,7 +546,7 @@ function PageInfoGuidePanel({
                     aria-hidden="true"
                   />
                   <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.2em] text-white">
-                    Visual Walkthrough • Step {currentStep.step} / {guide.steps.length}
+                    Animated Video Demo • Step {currentStep.step} / {guide.steps.length}
                   </span>
                 </div>
 
@@ -469,48 +618,11 @@ function PageInfoGuidePanel({
                 />
               </div>
 
-              <div className="mt-3 space-y-2 border border-white/25 bg-black p-3">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <span className="flex h-6 w-6 items-center justify-center rounded-full border border-white bg-black font-mono text-xs font-bold text-white">
-                      {currentStep.step}
-                    </span>
-                    <StepIcon icon={currentStep.icon} />
-                    <span className="text-sm font-semibold text-white">
-                      {currentStep.title}
-                    </span>
-                  </div>
-                  <span className="border border-white/30 px-2 py-0.5 font-mono text-[9px] uppercase tracking-[0.18em] text-white">
-                    {isPlaying ? "Playing" : "Preview"}
-                  </span>
-                </div>
-
-                <div
-                  className={`border p-2.5 transition-colors ${
-                    isPlaying ? "border-white bg-black" : "border-white/30 bg-black"
-                  }`}
-                >
-                  <p className="font-mono text-[10px] uppercase tracking-[0.18em] text-white">
-                    Action
-                  </p>
-                  <p className="mt-1 text-xs leading-relaxed text-white">
-                    {currentStep.action}
-                  </p>
-                </div>
-
-                <div className="flex justify-center">
-                  <ArrowDown className="h-3.5 w-3.5 text-white" aria-hidden="true" />
-                </div>
-
-                <div className="border border-white/30 bg-black p-2.5">
-                  <p className="font-mono text-[10px] uppercase tracking-[0.18em] text-white">
-                    Live Result
-                  </p>
-                  <p className="mt-1 font-mono text-xs text-white">
-                    {currentStep.outcome}
-                  </p>
-                </div>
-              </div>
+              <AnimatedWalkthroughScreen
+                key={`${guide.routeKey}-${currentStep.step}-${isPlaying ? "play" : "stop"}`}
+                step={currentStep}
+                isPlaying={isPlaying}
+              />
             </div>
           ) : null}
 

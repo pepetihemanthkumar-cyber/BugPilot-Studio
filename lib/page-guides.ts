@@ -15,12 +15,26 @@ export type PageGuideIconKey =
   | "globe"
   | "scroll";
 
+export interface StepDemoFrame {
+  screenTitle: string;
+  fieldLabel: string;
+  typedText: string;
+  buttonText: string;
+  resultBadge: string;
+  resultDetail: string;
+}
+
 export interface PageGuideStep {
   step: number;
   icon: PageGuideIconKey;
   title: string;
   action: string;
   outcome: string;
+  demo?: StepDemoFrame;
+}
+
+export interface ResolvedPageGuideStep extends PageGuideStep {
+  demo: StepDemoFrame;
 }
 
 export interface PageGuide {
@@ -34,8 +48,9 @@ export interface PageGuide {
   proTip: string;
 }
 
-export interface ResolvedPageGuide extends PageGuide {
+export interface ResolvedPageGuide extends Omit<PageGuide, "steps"> {
   problemSolved: string;
+  steps: ResolvedPageGuideStep[];
 }
 
 const DEFAULT_GUIDE: PageGuide = {
@@ -725,6 +740,503 @@ const PROBLEM_SOLVED_BY_ROUTE: Record<string, string> = {
   default: "Unifies error detection, code scanning, live probing, and AI fix generation in one workspace.",
 };
 
+const STEP_DEMOS_BY_ROUTE: Record<string, StepDemoFrame[]> = {
+  "/": [
+    {
+      screenTitle: "BugPilot • Home",
+      fieldLabel: "Workspace Action",
+      typedText: "Start Free Workspace",
+      buttonText: "GET STARTED",
+      resultBadge: "FREE PLAN ACTIVE",
+      resultDetail: "500 projects · 10M events/mo · AI Triage enabled",
+    },
+    {
+      screenTitle: "Dashboard • Test Lab",
+      fieldLabel: "Target URL",
+      typedText: "https://api.example.com/health",
+      buttonText: "RUN PROBE",
+      resultBadge: "HTTP 200 • 64ms",
+      resultDetail: "Headers, latency & formatted body shown live",
+    },
+    {
+      screenTitle: "Issues • AI Triage",
+      fieldLabel: "Staged Patch",
+      typedText: "bugpilot/fix-41a-9b2",
+      buttonText: "CREATE PR",
+      resultBadge: "PR #14 OPENED",
+      resultDetail: "Root cause + regression test attached",
+    },
+  ],
+  "/login": [
+    {
+      screenTitle: "BugPilot • Sign In",
+      fieldLabel: "Email",
+      typedText: "dev@company.com",
+      buttonText: "SIGN IN",
+      resultBadge: "SESSION VERIFIED",
+      resultDetail: "HTTP-only cookie set for your workspace",
+    },
+    {
+      screenTitle: "OAuth • Redirect",
+      fieldLabel: "Invite Preserved",
+      typedText: "/login?next=/invitations/tok_8f3",
+      buttonText: "CONTINUE WITH GOOGLE",
+      resultBadge: "NEXT PRESERVED",
+      resultDetail: "Returns straight to your invite link",
+    },
+    {
+      screenTitle: "Dashboard • Overview",
+      fieldLabel: "Active Org",
+      typedText: "Engineering Workspace",
+      buttonText: "OPEN DASHBOARD",
+      resultBadge: "READY",
+      resultDetail: "All 13 modules unlocked on Free tier",
+    },
+  ],
+  "/register": [
+    {
+      screenTitle: "BugPilot • Register",
+      fieldLabel: "Workspace Email",
+      typedText: "alex@startup.io",
+      buttonText: "CREATE ACCOUNT",
+      resultBadge: "OWNER CREATED",
+      resultDetail: "Free plan: 500 projects & 10M events/mo",
+    },
+    {
+      screenTitle: "Dashboard • Projects",
+      fieldLabel: "Project Name",
+      typedText: "checkout-api",
+      buttonText: "+ NEW PROJECT",
+      resultBadge: "BP_LIVE_ KEY READY",
+      resultDetail: "Copy SDK snippet into your app",
+    },
+    {
+      screenTitle: "Dashboard • Test Lab",
+      fieldLabel: "Probe Endpoint",
+      typedText: "https://httpbin.org/status/200",
+      buttonText: "RUN PROBE",
+      resultBadge: "HTTP 200 OK",
+      resultDetail: "Live diagnostics running in seconds",
+    },
+  ],
+  "/invitations/[token]": [
+    {
+      screenTitle: "Team Invite • Auth",
+      fieldLabel: "Redirect Path",
+      typedText: "?next=/invitations/tok_8f3",
+      buttonText: "SIGN IN / REGISTER",
+      resultBadge: "TOKEN KEPT",
+      resultDetail: "Authenticated without losing invite",
+    },
+    {
+      screenTitle: "Team Invite • Details",
+      fieldLabel: "Assigned Role",
+      typedText: "Org: Core Platform · Role: DEVELOPER",
+      buttonText: "REVIEW ACCESS",
+      resultBadge: "RBAC CHECKED",
+      resultDetail: "Permissions verified for your account",
+    },
+    {
+      screenTitle: "Team Invite • Join",
+      fieldLabel: "Membership",
+      typedText: "Accepting organization invite...",
+      buttonText: "ACCEPT INVITATION",
+      resultBadge: "JOINED WORKSPACE",
+      resultDetail: "Redirected to shared dashboard",
+    },
+  ],
+  "/dashboard": [
+    {
+      screenTitle: "Dashboard • Overview",
+      fieldLabel: "Live KPI Summary",
+      typedText: "Projects: 1 · Open Issues: 0 · Events: 0",
+      buttonText: "REFRESH METRICS",
+      resultBadge: "HEALTHY",
+      resultDetail: "Real-time counts from PostgreSQL",
+    },
+    {
+      screenTitle: "Sidebar • Navigation",
+      fieldLabel: "Target Module",
+      typedText: "/dashboard/test-lab",
+      buttonText: "OPEN TEST LAB",
+      resultBadge: "INSTANT LOAD",
+      resultDetail: "Probe URLs or scan GitHub repos",
+    },
+    {
+      screenTitle: "Dashboard • Issues",
+      fieldLabel: "Open Issue",
+      typedText: "TypeError: Cannot read 'id' of null",
+      buttonText: "OPEN ISSUES",
+      resultBadge: "AI FIX READY",
+      resultDetail: "Inspect trace & generate patch",
+    },
+  ],
+  "/dashboard/test-lab": [
+    {
+      screenTitle: "Test Lab • Mode",
+      fieldLabel: "Selected Tab",
+      typedText: "URL / API PROBE",
+      buttonText: "SELECT TAB",
+      resultBadge: "PROBE READY",
+      resultDetail: "Supports GET, POST, PUT, PATCH, DELETE",
+    },
+    {
+      screenTitle: "Test Lab • URL Probe",
+      fieldLabel: "Request URL",
+      typedText: "https://httpbin.org/status/404",
+      buttonText: "RUN PROBE",
+      resultBadge: "HTTP 404 • 182ms",
+      resultDetail: "Headers + formatted response body shown",
+    },
+    {
+      screenTitle: "Test Lab • Auto-Record",
+      fieldLabel: "Target Project",
+      typedText: "Record Issue if status >= 400 [✓]",
+      buttonText: "VIEW IN ISSUES",
+      resultBadge: "ISSUE CREATED",
+      resultDetail: "Saved to project Issues for AI triage",
+    },
+  ],
+  "/dashboard/projects": [
+    {
+      screenTitle: "Projects • Create",
+      fieldLabel: "New Project Name",
+      typedText: "REXY-API (Next.js / TypeScript)",
+      buttonText: "+ NEW PROJECT",
+      resultBadge: "PROJECT CREATED",
+      resultDetail: "Isolated workspace container ready",
+    },
+    {
+      screenTitle: "Projects • List",
+      fieldLabel: "Selected Project",
+      typedText: "REXY · 0 Issues · 0 Keys",
+      buttonText: "OPEN PROJECT",
+      resultBadge: "DETAIL OPENED",
+      resultDetail: "Manage SDK keys, GitHub & scans",
+    },
+    {
+      screenTitle: "Projects • Telemetry",
+      fieldLabel: "Active Status",
+      typedText: "Issues: 2 · SDK Keys: 1",
+      buttonText: "INSPECT ISSUES",
+      resultBadge: "TRACKED LIVE",
+      resultDetail: "Per-project issue counts updated",
+    },
+  ],
+  "/dashboard/projects/[id]": [
+    {
+      screenTitle: "Project • SDK Keys",
+      fieldLabel: "Key Name",
+      typedText: "production-web-sdk",
+      buttonText: "GENERATE / ROTATE KEY",
+      resultBadge: "BP_LIVE_*** ISSUED",
+      resultDetail: "Copy SDK snippet; old key revoked",
+    },
+    {
+      screenTitle: "Project • GitHub Link",
+      fieldLabel: "Repository",
+      typedText: "owner/bugpilot-app",
+      buttonText: "CONNECT GITHUB",
+      resultBadge: "REPO CONNECTED",
+      resultDetail: "Token encrypted at rest in Postgres",
+    },
+    {
+      screenTitle: "Project • Scanner",
+      fieldLabel: "Diff-Aware Scan",
+      typedText: "Scanning commits & recent diff...",
+      buttonText: "SCAN REPOSITORY",
+      resultBadge: "3 FINDINGS • DIFF",
+      resultDetail: "Flagged line, severity & inRecentDiff",
+    },
+  ],
+  "/dashboard/issues": [
+    {
+      screenTitle: "Issues • Filter",
+      fieldLabel: "Filter Query",
+      typedText: "status:OPEN severity:CRITICAL",
+      buttonText: "APPLY FILTER",
+      resultBadge: "2 CRITICAL ISSUES",
+      resultDetail: "Deduplicated by error fingerprint",
+    },
+    {
+      screenTitle: "Issues • Triage",
+      fieldLabel: "Selected Issue",
+      typedText: "UnhandledPromiseRejection in /checkout",
+      buttonText: "OPEN ISSUE",
+      resultBadge: "TRACE LOADED",
+      resultDetail: "Stack trace, logs & spans attached",
+    },
+    {
+      screenTitle: "Issues • AI Fix",
+      fieldLabel: "Evidence Triage",
+      typedText: "Running AI root-cause analysis...",
+      buttonText: "ANALYZE ISSUE",
+      resultBadge: "PATCH STAGED",
+      resultDetail: "Ready for approval & GitHub PR",
+    },
+  ],
+  "/dashboard/issues/[id]": [
+    {
+      screenTitle: "Issue Detail • Evidence",
+      fieldLabel: "Correlated Context",
+      typedText: "Stack trace + 4 logs + 2 code findings",
+      buttonText: "VIEW EVIDENCE",
+      resultBadge: "LINE 42 MATCHED",
+      resultDetail: "Exact file & failing call highlighted",
+    },
+    {
+      screenTitle: "Issue Detail • AI",
+      fieldLabel: "LLM Analysis",
+      typedText: "Generating root cause & patch...",
+      buttonText: "ANALYZE ISSUE",
+      resultBadge: "FIX + TEST READY",
+      resultDetail: "Includes regression test suggestion",
+    },
+    {
+      screenTitle: "Issue Detail • GitHub PR",
+      fieldLabel: "Branch Name",
+      typedText: "bugpilot/fix-8a1c-3f02",
+      buttonText: "APPROVE & CREATE PR",
+      resultBadge: "PR_CREATED",
+      resultDetail: "Pull request opened on GitHub",
+    },
+  ],
+  "/dashboard/logs": [
+    {
+      screenTitle: "Logs • Filter",
+      fieldLabel: "Log Level",
+      typedText: "level:ERROR service:checkout-api",
+      buttonText: "FILTER LOGS",
+      resultBadge: "12 ERROR LOGS",
+      resultDetail: "Filtered across ingested records",
+    },
+    {
+      screenTitle: "Logs • Inspector",
+      fieldLabel: "Log Payload",
+      typedText: "requestId=req_91a token=[REDACTED]",
+      buttonText: "EXPAND ENTRY",
+      resultBadge: "SECRETS MASKED",
+      resultDetail: "Full metadata shown safely",
+    },
+    {
+      screenTitle: "Logs • Correlation",
+      fieldLabel: "Timestamp Link",
+      typedText: "Matching issue at 18:42:10 UTC",
+      buttonText: "OPEN ISSUE",
+      resultBadge: "LINKED",
+      resultDetail: "Jump straight to root cause",
+    },
+  ],
+  "/dashboard/performance": [
+    {
+      screenTitle: "Performance • Spans",
+      fieldLabel: "Slowest Route",
+      typedText: "POST /api/v1/projects/scan (p95: 840ms)",
+      buttonText: "INSPECT SPANS",
+      resultBadge: "BOTTLENECK FOUND",
+      resultDetail: "Highlights slowest DB/API calls",
+    },
+    {
+      screenTitle: "Performance • Releases",
+      fieldLabel: "Compare Version",
+      typedText: "v1.4.1 (210ms) -> v1.4.2 (840ms)",
+      buttonText: "COMPARE RELEASE",
+      resultBadge: "+630ms REGRESSION",
+      resultDetail: "Pinpoints deploy that slowed route",
+    },
+    {
+      screenTitle: "Performance • Probe",
+      fieldLabel: "Live Check",
+      typedText: "https://bug-pilot-studio.vercel.app/api/v1/health",
+      buttonText: "TEST ENDPOINT",
+      resultBadge: "LATENCY VERIFIED",
+      resultDetail: "Confirms network vs DB latency",
+    },
+  ],
+  "/dashboard/api-monitoring": [
+    {
+      screenTitle: "API Monitoring • Add",
+      fieldLabel: "Endpoint URL",
+      typedText: "https://bug-pilot-studio.vercel.app/api/v1/health",
+      buttonText: "ADD MONITOR",
+      resultBadge: "MONITOR SAVED",
+      resultDetail: "Expects HTTP 200 OK",
+    },
+    {
+      screenTitle: "API Monitoring • Check",
+      fieldLabel: "Live Probe",
+      typedText: "Checking all configured monitors...",
+      buttonText: "CHECK ALL",
+      resultBadge: "200 OK • 92ms",
+      resultDetail: "Status & latency updated live",
+    },
+    {
+      screenTitle: "API Monitoring • Alerts",
+      fieldLabel: "Failure Hook",
+      typedText: "Notify #ops-alerts on status >= 500",
+      buttonText: "LINK ALERT",
+      resultBadge: "ALERT ACTIVE",
+      resultDetail: "Signed webhook ready on downtime",
+    },
+  ],
+  "/dashboard/session-replay": [
+    {
+      screenTitle: "Session Replay • List",
+      fieldLabel: "Recorded Session",
+      typedText: "Session #sr_904 · Chrome macOS",
+      buttonText: "OPEN REPLAY",
+      resultBadge: "18 EVENTS LOADED",
+      resultDetail: "Timeline ready for playback",
+    },
+    {
+      screenTitle: "Session Replay • Steps",
+      fieldLabel: "User Breadcrumb",
+      typedText: "Click 'Submit' -> POST /checkout -> 500",
+      buttonText: "STEP FORWARD",
+      resultBadge: "BUG REPRODUCED",
+      resultDetail: "Exact click sequence visible",
+    },
+    {
+      screenTitle: "Session Replay • AI",
+      fieldLabel: "Linked Issue",
+      typedText: "Attach session events to Issue #12",
+      buttonText: "ANALYZE WITH AI",
+      resultBadge: "HIGH CONFIDENCE",
+      resultDetail: "AI uses replay steps in fix",
+    },
+  ],
+  "/dashboard/regression-testing": [
+    {
+      screenTitle: "Regression • Create",
+      fieldLabel: "Check Target URL",
+      typedText: "https://bug-pilot-studio.vercel.app/api/v1/health",
+      buttonText: "+ ADD TEST",
+      resultBadge: "TEST SAVED",
+      resultDetail: "Validated HTTPS endpoint",
+    },
+    {
+      screenTitle: "Regression • Runner",
+      fieldLabel: "Executing Check",
+      typedText: "GET /api/v1/health -> expecting 200",
+      buttonText: "RUN TEST",
+      resultBadge: "PASSED • 114ms",
+      resultDetail: "durationMs & response notes saved",
+    },
+    {
+      screenTitle: "Regression • Release",
+      fieldLabel: "Post-Deploy Suite",
+      typedText: "5 / 5 checks passed after deploy",
+      buttonText: "RUN ALL",
+      resultBadge: "ZERO REGRESSIONS",
+      resultDetail: "Safe to keep in production",
+    },
+  ],
+  "/dashboard/releases": [
+    {
+      screenTitle: "Releases • Version",
+      fieldLabel: "Release Tag",
+      typedText: "v2.1.0 (commit b339c60)",
+      buttonText: "VIEW RELEASE",
+      resultBadge: "TRACKING ACTIVE",
+      resultDetail: "Events grouped by release tag",
+    },
+    {
+      screenTitle: "Releases • Compare",
+      fieldLabel: "New Issues",
+      typedText: "v2.0.9: 0 new · v2.1.0: 2 new",
+      buttonText: "INSPECT ISSUES",
+      resultBadge: "REGRESSION FOUND",
+      resultDetail: "Points to commit introducing bug",
+    },
+    {
+      screenTitle: "Releases • Verify",
+      fieldLabel: "Fix Release",
+      typedText: "v2.1.1 -> Open Issues: 0",
+      buttonText: "MARK HEALTHY",
+      resultBadge: "STABLE BUILD",
+      resultDetail: "Verified zero open regressions",
+    },
+  ],
+  "/dashboard/alerts": [
+    {
+      screenTitle: "Alerts • Channel",
+      fieldLabel: "Webhook URL",
+      typedText: "https://hooks.slack.com/services/***",
+      buttonText: "ADD CHANNEL",
+      resultBadge: "ENCRYPTED & SAVED",
+      resultDetail: "URL stored encrypted in Postgres",
+    },
+    {
+      screenTitle: "Alerts • Test Dispatch",
+      fieldLabel: "HMAC Headers",
+      typedText: "X-BugPilot-Signature: t=...,v1=...",
+      buttonText: "TEST CHANNEL",
+      resultBadge: "HTTP 200 SENT",
+      resultDetail: "Audit log notification_channel.tested",
+    },
+    {
+      screenTitle: "Alerts • History",
+      fieldLabel: "Recent Delivery",
+      typedText: "Critical Issue #4 -> Slack #alerts",
+      buttonText: "VIEW LOGS",
+      resultBadge: "DELIVERED",
+      resultDetail: "Full delivery audit recorded",
+    },
+  ],
+  "/dashboard/team": [
+    {
+      screenTitle: "Team • Invite",
+      fieldLabel: "Teammate Email",
+      typedText: "teammate@company.com (DEVELOPER)",
+      buttonText: "SEND INVITE",
+      resultBadge: "INVITE LINK READY",
+      resultDetail: "/invitations/[token] generated",
+    },
+    {
+      screenTitle: "Team • RBAC",
+      fieldLabel: "Member Role",
+      typedText: "OWNER / ADMIN / DEVELOPER / VIEWER",
+      buttonText: "UPDATE ROLE",
+      resultBadge: "RBAC ENFORCED",
+      resultDetail: "Least-privilege API access applied",
+    },
+    {
+      screenTitle: "Team • Audit",
+      fieldLabel: "Active Members",
+      typedText: "2 Active · 0 Pending Invites",
+      buttonText: "REVIEW ACCESS",
+      resultBadge: "ORG SECURED",
+      resultDetail: "Revoke or update access anytime",
+    },
+  ],
+  "/dashboard/settings": [
+    {
+      screenTitle: "Settings • Profile",
+      fieldLabel: "Display Name",
+      typedText: "Hemanth Kumar",
+      buttonText: "SAVE PROFILE",
+      resultBadge: "PROFILE UPDATED",
+      resultDetail: "Saved to organization account",
+    },
+    {
+      screenTitle: "Settings • Key Health",
+      fieldLabel: "API Key (llm / sdk / github)",
+      typedText: "AIzaSy******************",
+      buttonText: "DIAGNOSE KEY",
+      resultBadge: "VALID • 145ms",
+      resultDetail: "Checks format, auth, quota & network",
+    },
+    {
+      screenTitle: "Settings • Security",
+      fieldLabel: "Audit Log Entry",
+      typedText: "action: api_key.diagnosed (masked)",
+      buttonText: "VIEW AUDIT",
+      resultBadge: "ZERO RAW SECRETS",
+      resultDetail: "Raw keys never stored or logged",
+    },
+  ],
+};
+
 export function getPageGuide(pathname: string): ResolvedPageGuide {
   const normalized = pathname.split("?")[0]?.replace(/\/+$/, "") || "/";
 
@@ -739,8 +1251,23 @@ export function getPageGuide(pathname: string): ResolvedPageGuide {
     base = PAGE_GUIDES["/invitations/[token]"] ?? DEFAULT_GUIDE;
   }
 
+  const routeDemos = STEP_DEMOS_BY_ROUTE[base.routeKey] ?? [];
+  const steps: ResolvedPageGuideStep[] = base.steps.map((step, index) => ({
+    ...step,
+    demo: step.demo ??
+      routeDemos[index] ?? {
+        screenTitle: base.title,
+        fieldLabel: step.title,
+        typedText: step.action,
+        buttonText: "RUN",
+        resultBadge: "DONE",
+        resultDetail: step.outcome,
+      },
+  }));
+
   return {
     ...base,
+    steps,
     problemSolved:
       base.problemSolved ??
       PROBLEM_SOLVED_BY_ROUTE[base.routeKey] ??
