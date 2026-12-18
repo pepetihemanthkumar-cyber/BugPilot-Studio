@@ -11,7 +11,6 @@ import {
   FlaskConical,
   FolderGit2,
   Globe,
-  Info,
   PlayCircle,
   RotateCcw,
   ScrollText,
@@ -180,15 +179,11 @@ function PageInfoGuidePanel({
         aria-label={`Page guide for ${guide.title}`}
         title={`How to use: ${guide.title}`}
         onClick={() => setOpen((prev) => !prev)}
-        className="group relative flex h-8 w-8 items-center justify-center rounded-full border border-red-500/75 bg-red-500/15 text-red-300 shadow-[0_0_16px_rgba(239,68,68,0.5)] transition-all hover:scale-105 hover:border-red-400 hover:bg-red-500/25 hover:text-white hover:shadow-[0_0_24px_rgba(239,68,68,0.8)] active:scale-95"
+        className="group relative flex h-8 w-8 items-center justify-center rounded-full border border-red-400 bg-red-600 text-white shadow-md transition-all hover:scale-105 hover:bg-red-500 active:scale-95"
       >
-        <Info className="h-4 w-4" aria-hidden="true" />
-        {!acknowledged ? (
-          <span
-            aria-hidden="true"
-            className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full bg-red-500 shadow-[0_0_8px_rgba(239,68,68,0.9)] animate-pulse"
-          />
-        ) : null}
+        <span className="font-mono text-sm font-bold leading-none" aria-hidden="true">
+          i
+        </span>
       </button>
 
       {open ? (
