@@ -229,6 +229,10 @@ export function PageGuideSimulator({
   const [tryItMode, setTryItMode] = useState(false);
   const [typedCount, setTypedCount] = useState(0);
   const [clickedRipple, setClickedRipple] = useState(false);
+  const [sceneFraction, setSceneFraction] = useState(0);
+  const [isDraggingBar, setIsDraggingBar] = useState(false);
+  const [hoverPercent, setHoverPercent] = useState<number | null>(null);
+  const scrubberRef = useRef<HTMLDivElement | null>(null);
 
   const [pasteInput, setPasteInput] = useState(() =>
     JSON.stringify(guide.simulation, null, 2),
@@ -342,25 +346,48 @@ export function PageGuideSimulator({
     const advanceTimer = window.setTimeout(() => {
       if (sceneIndex < scenes.length - 1) {
         setTypedCount(0);
+        setSceneFraction(0);
         setClickedRipple(false);
         setSceneIndex((prev) => prev + 1);
       } else {
+        setSceneFraction(1);
         setIsPlaying(false);
       }
     }, effectiveDuration);
 
+    const startTime = performance.now();
+    const progressInterval = window.setInterval(() => {
+      const elapsed = performance.now() - startTime;
+      setSceneFraction(Math.min(1, elapsed / effectiveDuration));
+    }, 50);
+
     return () => {
       if (typeInterval !== undefined) window.clearInterval(typeInterval);
+      window.clearInterval(progressInterval);
       window.clearTimeout(rippleStart);
       window.clearTimeout(rippleEnd);
       window.clearTimeout(advanceTimer);
     };
   }, [activeTab, currentScene, isPlaying, sceneIndex, scenes.length, speakCaption, speed]);
 
-  const progressPercent = useMemo(() => {
+  const totalProgressPercent = useMemo(() => {
     if (scenes.length === 0) return 100;
-    return Math.round(((sceneIndex + 1) / scenes.length) * 100);
-  }, [sceneIndex, scenes.length]);
+    const raw = ((sceneIndex + sceneFraction) / scenes.length) * 100;
+    return Math.min(100, Math.max(0, Math.round(raw)));
+  }, [sceneFraction, sceneIndex, scenes.length]);
+
+  const totalDurationSec = useMemo(() => {
+    const ms = scenes.reduce((sum, s) => sum + s.durationMs, 0);
+    return Math.max(1, Math.round(ms / 1000));
+  }, [scenes]);
+
+  const elapsedSec = Math.round((totalProgressPercent / 100) * totalDurationSec);
+
+  const formatTime = (sec: number) => {
+    const m = Math.floor(sec / 60);
+    const s = sec % 60;
+    return `${m}:${s.toString().padStart(2, "0")}`;
+  };
 
   const displayedInput = useMemo(() => {
     if (!currentScene) return "";
@@ -409,11 +436,33 @@ export function PageGuideSimulator({
   function handleScrub(index: number) {
     stopSpeech();
     setTypedCount(0);
+    setSceneFraction(0);
     setClickedRipple(false);
     setSceneIndex(index);
     if (!isPlaying && voiceEnabled && scenes[index]) {
       speakCaption(scenes[index]!.caption);
     }
+  }
+
+  function scrubToClientX(clientX: number, speakOnEnd = false) {
+    const bar = scrubberRef.current;
+    if (!bar || scenes.length === 0) return;
+    const rect = bar.getBoundingClientRect();
+    const ratio = Math.min(1, Math.max(0, (clientX - rect.left) / Math.max(1, rect.width)));
+    const exactScene = ratio * scenes.length;
+    const nextIdx = Math.min(scenes.length - 1, Math.floor(exactScene));
+    const nextFraction = Math.min(0.99, Math.max(0, exactScene - nextIdx));
+
+    if (nextIdx !== sceneIndex) {
+      stopSpeech();
+      setTypedCount(0);
+      setClickedRipple(false);
+      setSceneIndex(nextIdx);
+      if (speakOnEnd && voiceEnabled && scenes[nextIdx]) {
+        speakCaption(scenes[nextIdx]!.caption);
+      }
+    }
+    setSceneFraction(nextFraction);
   }
 
   function handleInteractiveAdvance(expectedZone: SimulationZone) {
@@ -1006,23 +1055,93 @@ export function PageGuideSimulator({
             ) : null}
           </div>
 
-          {/* Video Player Controls & Clickable Timeline Scrubber */}
+          {/* YouTube-Style Draggable Video Progress Bar & Controls */}
           <div className="mt-3 border border-white/25 bg-black p-3">
-            {/* Step Markers */}
-            <div className="mb-2 flex items-center gap-1.5">
-              {scenes.map((sc, idx) => (
-                <button
-                  key={sc.id}
-                  type="button"
-                  onClick={() => handleScrub(idx)}
-                  title={sc.caption}
-                  className={`h-2 flex-1 border transition-colors ${
-                    idx <= sceneIndex
-                      ? "border-white bg-white"
-                      : "border-white/30 bg-black hover:border-white/70"
-                  }`}
+            {/* Draggable YouTube Progress Scrubber */}
+            <div
+              ref={scrubberRef}
+              role="slider"
+              aria-label="Walkthrough timeline"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={totalProgressPercent}
+              tabIndex={0}
+              onKeyDown={(e) => {
+                if (e.key === "ArrowRight") {
+                  handleScrub(Math.min(scenes.length - 1, sceneIndex + 1));
+                } else if (e.key === "ArrowLeft") {
+                  handleScrub(Math.max(0, sceneIndex - 1));
+                }
+              }}
+              onPointerDown={(e) => {
+                e.currentTarget.setPointerCapture(e.pointerId);
+                setIsDraggingBar(true);
+                scrubToClientX(e.clientX, false);
+              }}
+              onPointerMove={(e) => {
+                const rect = e.currentTarget.getBoundingClientRect();
+                const pct = Math.min(
+                  100,
+                  Math.max(0, ((e.clientX - rect.left) / Math.max(1, rect.width)) * 100),
+                );
+                setHoverPercent(pct);
+                if (isDraggingBar) {
+                  scrubToClientX(e.clientX, false);
+                }
+              }}
+              onPointerUp={(e) => {
+                if (isDraggingBar) {
+                  scrubToClientX(e.clientX, true);
+                  setIsDraggingBar(false);
+                }
+              }}
+              onPointerLeave={() => {
+                if (!isDraggingBar) setHoverPercent(null);
+              }}
+              className="group relative mb-3 flex h-5 cursor-pointer touch-none items-center select-none"
+            >
+              {/* Hover Step Tooltip */}
+              {hoverPercent !== null ? (
+                <div
+                  style={{ left: `${hoverPercent}%` }}
+                  className="pointer-events-none absolute -top-6 -translate-x-1/2 whitespace-nowrap border border-white/40 bg-black px-1.5 py-0.5 font-mono text-[9px] text-white"
+                >
+                  Step{" "}
+                  {Math.min(
+                    scenes.length,
+                    Math.floor((hoverPercent / 100) * scenes.length) + 1,
+                  )}
+                  /{scenes.length}
+                </div>
+              ) : null}
+
+              {/* Track */}
+              <div className="relative h-1.5 w-full bg-white/20 transition-all group-hover:h-2">
+                {/* Chapter markers */}
+                {scenes.slice(1).map((sc, idx) => (
+                  <span
+                    key={sc.id}
+                    style={{ left: `${((idx + 1) / scenes.length) * 100}%` }}
+                    className="pointer-events-none absolute top-0 bottom-0 z-10 w-0.5 bg-black"
+                  />
+                ))}
+
+                {/* Filled Red YouTube Bar */}
+                <div
+                  className="h-full bg-red-600 transition-[width] duration-75"
+                  style={{ width: `${totalProgressPercent}%` }}
                 />
-              ))}
+              </div>
+
+              {/* Draggable Red Thumb */}
+              <div
+                style={{ left: `${totalProgressPercent}%` }}
+                className={`pointer-events-none absolute top-1/2 z-20 h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full border border-white bg-red-600 shadow transition-transform ${
+                  isDraggingBar
+                    ? "scale-125"
+                    : "scale-90 group-hover:scale-110"
+                }`}
+              />
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1122,8 +1241,8 @@ export function PageGuideSimulator({
                   <Sparkles className="h-3 w-3" aria-hidden="true" />
                   <span>{tryItMode ? "Try-It Active (Click Target)" : "Try-It Mode"}</span>
                 </button>
-                <span className="font-mono text-[10px] text-white/75">
-                  {progressPercent}%
+                <span className="font-mono text-[10px] text-white/80">
+                  {formatTime(elapsedSec)} / {formatTime(totalDurationSec)}
                 </span>
               </div>
             </div>
