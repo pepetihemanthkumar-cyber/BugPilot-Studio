@@ -355,15 +355,21 @@ export function PageGuideSimulator({
       }
     }, effectiveDuration);
 
+    let rafId = 0;
     const startTime = performance.now();
-    const progressInterval = window.setInterval(() => {
-      const elapsed = performance.now() - startTime;
-      setSceneFraction(Math.min(1, elapsed / effectiveDuration));
-    }, 50);
+    const tick = (now: number) => {
+      const elapsed = now - startTime;
+      const frac = Math.min(1, elapsed / effectiveDuration);
+      setSceneFraction(frac);
+      if (frac < 1) {
+        rafId = window.requestAnimationFrame(tick);
+      }
+    };
+    rafId = window.requestAnimationFrame(tick);
 
     return () => {
       if (typeInterval !== undefined) window.clearInterval(typeInterval);
-      window.clearInterval(progressInterval);
+      if (rafId) window.cancelAnimationFrame(rafId);
       window.clearTimeout(rippleStart);
       window.clearTimeout(rippleEnd);
       window.clearTimeout(advanceTimer);
@@ -373,7 +379,7 @@ export function PageGuideSimulator({
   const totalProgressPercent = useMemo(() => {
     if (scenes.length === 0) return 100;
     const raw = ((sceneIndex + sceneFraction) / scenes.length) * 100;
-    return Math.min(100, Math.max(0, Math.round(raw)));
+    return Math.min(100, Math.max(0, raw));
   }, [sceneFraction, sceneIndex, scenes.length]);
 
   const totalDurationSec = useMemo(() => {
@@ -451,16 +457,27 @@ export function PageGuideSimulator({
     const ratio = Math.min(1, Math.max(0, (clientX - rect.left) / Math.max(1, rect.width)));
     const exactScene = ratio * scenes.length;
     const nextIdx = Math.min(scenes.length - 1, Math.floor(exactScene));
-    const nextFraction = Math.min(0.99, Math.max(0, exactScene - nextIdx));
+    const nextFraction = Math.min(0.999, Math.max(0, exactScene - nextIdx));
+
+    const targetScene = scenes[nextIdx];
+    if (targetScene?.action === "type" && targetScene.inputText) {
+      const chars = Math.round(
+        Math.min(1, nextFraction / 0.58) * targetScene.inputText.length,
+      );
+      setTypedCount(chars);
+    } else {
+      setTypedCount(0);
+    }
 
     if (nextIdx !== sceneIndex) {
       stopSpeech();
-      setTypedCount(0);
       setClickedRipple(false);
       setSceneIndex(nextIdx);
-      if (speakOnEnd && voiceEnabled && scenes[nextIdx]) {
-        speakCaption(scenes[nextIdx]!.caption);
+      if (speakOnEnd && voiceEnabled && targetScene) {
+        speakCaption(targetScene.caption);
       }
+    } else if (speakOnEnd && voiceEnabled && targetScene && !isPlaying) {
+      speakCaption(targetScene.caption);
     }
     setSceneFraction(nextFraction);
   }
@@ -1064,7 +1081,7 @@ export function PageGuideSimulator({
               aria-label="Walkthrough timeline"
               aria-valuemin={0}
               aria-valuemax={100}
-              aria-valuenow={totalProgressPercent}
+              aria-valuenow={Math.round(totalProgressPercent)}
               tabIndex={0}
               onKeyDown={(e) => {
                 if (e.key === "ArrowRight") {
@@ -1116,7 +1133,19 @@ export function PageGuideSimulator({
               ) : null}
 
               {/* Track */}
-              <div className="relative h-1.5 w-full bg-white/20 transition-all group-hover:h-2">
+              <div
+                className={`relative w-full bg-white/20 transition-[height] duration-150 ${
+                  isDraggingBar ? "h-2" : "h-1 group-hover:h-2"
+                }`}
+              >
+                {/* Hover Preview Ghost Bar (YouTube style) */}
+                {hoverPercent !== null ? (
+                  <div
+                    className="pointer-events-none absolute inset-y-0 left-0 bg-white/30"
+                    style={{ width: `${hoverPercent}%` }}
+                  />
+                ) : null}
+
                 {/* Chapter markers */}
                 {scenes.slice(1).map((sc, idx) => (
                   <span
@@ -1126,9 +1155,9 @@ export function PageGuideSimulator({
                   />
                 ))}
 
-                {/* Filled Red YouTube Bar */}
+                {/* Filled Red YouTube Bar (instant response, zero lag) */}
                 <div
-                  className="h-full bg-red-600 transition-[width] duration-75"
+                  className="relative z-10 h-full bg-red-600 will-change-[width]"
                   style={{ width: `${totalProgressPercent}%` }}
                 />
               </div>
@@ -1136,10 +1165,10 @@ export function PageGuideSimulator({
               {/* Draggable Red Thumb */}
               <div
                 style={{ left: `${totalProgressPercent}%` }}
-                className={`pointer-events-none absolute top-1/2 z-20 h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full border border-white bg-red-600 shadow transition-transform ${
+                className={`pointer-events-none absolute top-1/2 z-20 h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-red-600 shadow-[0_0_6px_rgba(0,0,0,0.9)] transition-transform duration-100 will-change-[left] ${
                   isDraggingBar
                     ? "scale-125"
-                    : "scale-90 group-hover:scale-110"
+                    : "scale-0 group-hover:scale-100"
                 }`}
               />
             </div>
